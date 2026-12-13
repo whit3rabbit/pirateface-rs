@@ -15,7 +15,7 @@ use crate::torrent::magnet::{btih_hex, query_pairs};
 use crate::util::patterns::{is_hex, is_repo};
 
 /// urllib.parse.quote(safe=""): everything but unreserved characters is escaped.
-const QUOTE: &AsciiSet = &NON_ALPHANUMERIC
+pub(crate) const QUOTE: &AsciiSet = &NON_ALPHANUMERIC
     .remove(b'-')
     .remove(b'.')
     .remove(b'_')

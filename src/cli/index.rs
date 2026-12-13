@@ -12,8 +12,14 @@ use pirateface::{Config, Error};
 #[derive(clap::Args)]
 pub struct IndexArgs {
     /// Mirror the index torrent's shards into the cache now.
-    #[arg(long)]
+    #[arg(long, conflicts_with = "add")]
     sync: bool,
+    /// Add every magnet in the index to qBittorrent or spill, your seeding tracker on each new one.
+    #[arg(long)]
+    add: bool,
+    /// Skip the prompt (every model downloads in full, needing a lot of disk).
+    #[arg(short, long)]
+    yes: bool,
 }
 
 #[derive(clap::Args)]
@@ -31,6 +37,9 @@ fn aligned(rows: &[(&str, String)]) {
 pub async fn index(args: IndexArgs) -> anyhow::Result<ExitCode> {
     let config = Config::from_env()?;
     let dl = Downloader::new(config.clone())?;
+    if args.add {
+        return add(&dl, args.yes).await;
+    }
     let date = if args.sync {
         sync(&dl).await
     } else {
@@ -169,4 +178,20 @@ pub async fn find_model(args: FindArgs) -> anyhow::Result<ExitCode> {
         println!("{}  {}  ({size}, {info})", row.repo_id, row.path);
     }
     Ok(ExitCode::SUCCESS)
+}
+
+#[cfg(feature = "torrent")]
+async fn add(dl: &Downloader, yes: bool) -> anyhow::Result<ExitCode> {
+    let ask = super::ask::for_flags(yes);
+    let ok = pirateface::seed::add_index(dl, ask.as_ref()).await?;
+    Ok(if ok {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    })
+}
+
+#[cfg(not(feature = "torrent"))]
+async fn add(_: &Downloader, _: bool) -> anyhow::Result<ExitCode> {
+    anyhow::bail!("this build has no BitTorrent engine (built without the `torrent` feature)")
 }

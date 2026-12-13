@@ -29,6 +29,14 @@ pub fn hf_client() -> Result<Client> {
     Ok(builder().redirect(Policy::limited(10)).build()?)
 }
 
+/// For the user's own torrent client on this machine or LAN: no redirects, credentials stay put.
+pub fn local_client() -> Result<Client> {
+    Ok(builder()
+        .redirect(Policy::none())
+        .timeout(Duration::from_secs(30))
+        .build()?)
+}
+
 pub fn webseed_client() -> Result<Client> {
     Ok(builder().redirect(Policy::limited(10)).build()?)
 }

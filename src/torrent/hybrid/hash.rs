@@ -1,7 +1,7 @@
 //! One file's hashes, streamed in 16 KiB blocks with no shared state, so files can be hashed in parallel.
 //! With BEP 47 padding every file starts on a piece boundary, so its v1 pieces are complete on their own.
 
-use std::io::Read;
+use std::io::{Read, Write};
 
 use sha1::Sha1;
 use sha2::{Digest, Sha256};
@@ -73,6 +73,7 @@ pub fn hash_file(
     piece_pad: Hash,
     padded: bool,
     keep_sum: bool,
+    mut blocks: Option<&mut dyn Write>,
 ) -> std::io::Result<FileHashed> {
     let per_piece = (plen as usize) / BLOCK;
     let mut v1 = V1Pieces {
@@ -95,7 +96,11 @@ pub fn hash_file(
         if let Some(w) = whole.as_mut() {
             w.update(block);
         }
-        leaves.push(Sha256::digest(block).into());
+        let leaf: Hash = Sha256::digest(block).into();
+        if let Some(w) = blocks.as_mut() {
+            w.write_all(&leaf)?;
+        }
+        leaves.push(leaf);
         if leaves.len() == per_piece {
             piece_roots.push(merkle(&leaves, ZERO));
             leaves.clear();

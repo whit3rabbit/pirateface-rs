@@ -1,8 +1,11 @@
 //! The `pf` command line. Mirrors the Python client's commands and flags.
 
+mod ask;
 mod download;
 mod index;
 mod render;
+mod seed;
+mod upload;
 
 use std::process::ExitCode;
 
@@ -11,7 +14,10 @@ use clap::{Parser, Subcommand};
 const ABOUT: &str = "Get a model from Pirate Face seeders, checked against Hugging Face, with Hugging Face as the fallback.
 
   pf download <repo|magnet>    swarm, then Hugging Face -- or the DHT from a magnet
-  pf index [--sync]            show the cached magnet index, or mirror it now
+  pf seed <repo|magnet> [DIR]  seed it on Pirate Face, or submit it and seed it
+  pf submit --repo R DIR       package a folder and submit the listing
+  pf restore PATH...           put a missing .torrent back on a listing
+  pf index [--sync|--add]      show the cached magnet index, mirror it, or add it to a client
   pf find-model FILE           what listed models hold this file (sha256)";
 
 #[derive(Parser)]
@@ -25,6 +31,12 @@ struct Cli {
 enum Command {
     /// Get a model into the Hugging Face cache (or --local-dir).
     Download(download::Args),
+    /// Seed it on Pirate Face, or submit it and seed it. Files are only read, never changed or uploaded.
+    Seed(seed::Args),
+    /// Package a folder and submit the listing (hybrid torrent, checked against Hugging Face).
+    Submit(upload::SubmitCli),
+    /// Put a missing .torrent back on a listing (only the info dict is sent).
+    Restore(upload::RestoreCli),
     /// The cached magnet index: what lets a download start while Pirate Face is down.
     Index(index::IndexArgs),
     /// What listed model does this local file belong to (sha256, files of 1 MiB or more).
@@ -34,6 +46,9 @@ enum Command {
 async fn run(cli: Cli) -> anyhow::Result<ExitCode> {
     match cli.command {
         Command::Download(args) => download::run(args).await,
+        Command::Seed(args) => seed::run(args).await,
+        Command::Submit(args) => upload::submit(args).await,
+        Command::Restore(args) => upload::restore(args).await,
         Command::Index(args) => index::index(args).await,
         Command::FindModel(args) => index::find_model(args).await,
     }

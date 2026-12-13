@@ -55,6 +55,12 @@ pub enum Error {
     IoBare(#[from] std::io::Error),
     #[error(transparent)]
     Http(#[from] reqwest::Error),
+    /// A seed, submit or restore step refused to go on; the message says why and what to do.
+    #[error("{0}")]
+    Refused(String),
+    /// The site rate-limited a submission (the CLI exits 75 so batch scripts can stop).
+    #[error("{0}")]
+    RateLimited(String),
     #[error("{0}")]
     Other(String),
 }

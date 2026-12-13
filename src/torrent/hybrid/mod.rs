@@ -6,6 +6,7 @@
 //!   and its piece layer stored in "piece layers"; empty files have no root.
 
 mod hash;
+mod layout;
 pub mod merkle;
 mod walk;
 
@@ -15,13 +16,9 @@ use std::path::Path;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
-use sha1::Sha1;
-use sha2::{Digest, Sha256};
-
 pub use hash::FileHashed;
 pub use walk::files_under;
 
-use crate::bencode::{Value, encode};
 use crate::error::{Error, Result};
 use crate::util::paths::listing_problems;
 
@@ -67,6 +64,15 @@ pub struct Options<'a> {
     pub on_file: Option<OnFile<'a>>,
     /// Set to stop hashing early (the build then fails with `Error::Cancelled`).
     pub stop: Option<&'a AtomicBool>,
+    /// Keep every 16 KiB block hash (on disk), for the site's block proofs.
+    pub keep_blocks: bool,
+}
+
+/// Every block hash of one build in torrent order, 32 bytes each, in a temporary file.
+pub struct Blocks {
+    pub file: std::fs::File,
+    /// (path, index of its first block hash, block count), torrent order.
+    pub files: Vec<(String, u64, u64)>,
 }
 
 pub struct Built {
@@ -76,6 +82,8 @@ pub struct Built {
     pub v2: String,
     /// sha256 per path, when `keep_sums` was set (files from `done` keep theirs).
     pub sums: BTreeMap<String, String>,
+    /// When `keep_blocks` was set.
+    pub blocks: Option<Blocks>,
 }
 
 /// The hybrid torrent of the files under `root` (its folder name is the torrent's name). `paths`: the
@@ -155,6 +163,8 @@ pub fn build_from(
     let pad = merkle::piece_pad((plen as usize) / merkle::BLOCK);
     let results: Vec<Mutex<Option<FileHashed>>> =
         sources.iter().map(|_| Mutex::new(None)).collect();
+    let block_files: Vec<Mutex<Option<std::fs::File>>> =
+        sources.iter().map(|_| Mutex::new(None)).collect();
     let failure: Mutex<Option<Error>> = Mutex::new(None);
     let next = AtomicUsize::new(0);
     let quit = AtomicBool::new(false);
@@ -175,7 +185,17 @@ pub fn build_from(
                     inner: &mut *r,
                     stop: opts.stop,
                 };
-                hash::hash_file(&mut r, plen, pad, padded, opts.keep_sums)
+                let mut sink = match opts.keep_blocks {
+                    true => Some(std::io::BufWriter::new(tempfile::tempfile()?)),
+                    false => None,
+                };
+                let w = sink.as_mut().map(|w| w as &mut dyn std::io::Write);
+                let h = hash::hash_file(&mut r, plen, pad, padded, opts.keep_sums, w)?;
+                if let Some(w) = sink {
+                    let f = w.into_inner().map_err(|e| e.into_error())?;
+                    *block_files[i].lock().unwrap_or_else(|e| e.into_inner()) = Some(f);
+                }
+                Ok(h)
             })
             .map_err(|e| {
                 if e.get_ref().is_some_and(|r| r.is::<StopRequested>()) {
@@ -218,7 +238,28 @@ pub fn build_from(
                 .ok_or(Error::Cancelled)
         })
         .collect::<Result<_>>()?;
-    Ok(assemble(name, &sources, &hashed, trackers, plen))
+    let mut built = layout::assemble(name, &sources, &hashed, trackers, plen);
+    if opts.keep_blocks {
+        built.blocks = Some(join_blocks(&sources, block_files)?);
+    }
+    Ok(built)
+}
+
+/// One file of block hashes in torrent order, from the per-file files the workers wrote.
+fn join_blocks(sources: &[Source], parts: Vec<Mutex<Option<std::fs::File>>>) -> Result<Blocks> {
+    use std::io::{Seek, SeekFrom};
+    let mut out = tempfile::tempfile()?;
+    let (mut files, mut first) = (Vec::new(), 0u64);
+    for (s, part) in sources.iter().zip(parts) {
+        let mut count = 0;
+        if let Some(mut f) = part.into_inner().unwrap_or_else(|e| e.into_inner()) {
+            f.seek(SeekFrom::Start(0))?;
+            count = std::io::copy(&mut f, &mut out)? / 32;
+        }
+        files.push((s.path.join("/"), first, count));
+        first += count;
+    }
+    Ok(Blocks { file: out, files })
 }
 
 #[derive(Debug)]
@@ -245,96 +286,4 @@ impl Read for Stoppable<'_> {
         }
         self.inner.read(buf)
     }
-}
-
-fn assemble(
-    name: &str,
-    sources: &[Source],
-    hashed: &[FileHashed],
-    trackers: &[String],
-    plen: u64,
-) -> Built {
-    let padded = sources.len() > 1;
-    let (mut files, mut tree, mut layers, mut pieces, mut sums) = (
-        Vec::new(),
-        BTreeMap::new(),
-        BTreeMap::new(),
-        Vec::new(),
-        BTreeMap::new(),
-    );
-    let mut pad_index = 0;
-    for (s, h) in sources.iter().zip(hashed) {
-        pieces.extend_from_slice(&h.v1_pieces);
-        if let Some(sum) = &h.sha256 {
-            sums.insert(s.path.join("/"), sum.clone());
-        }
-        let mut entry = BTreeMap::from([(b"length".to_vec(), Value::Int(h.size as i64))]);
-        if let Some(root) = h.root {
-            entry.insert(b"pieces root".to_vec(), Value::bytes(root.to_vec()));
-            if !h.layer.is_empty() {
-                layers.insert(root.to_vec(), Value::bytes(h.layer.clone()));
-            }
-        }
-        insert_tree(&mut tree, &s.path, Value::Dict(entry));
-        let path = Value::List(s.path.iter().map(|c| Value::str(c)).collect());
-        files.push(Value::dict([
-            ("length", Value::Int(h.size as i64)),
-            ("path", path),
-        ]));
-        let pad = (plen - h.size % plen) % plen;
-        if pad > 0 && padded {
-            pad_index += 1;
-            let p = Value::List(vec![
-                Value::str(".pad"),
-                Value::str(&format!("{pad_index}-{pad}")),
-            ]);
-            files.push(Value::dict([
-                ("attr", Value::str("p")),
-                ("length", Value::Int(pad as i64)),
-                ("path", p),
-            ]));
-        }
-    }
-    let info = Value::dict([
-        ("file tree", Value::Dict(tree)),
-        ("files", Value::List(files)),
-        ("meta version", Value::Int(2)),
-        ("name", Value::str(name)),
-        ("piece length", Value::Int(plen as i64)),
-        ("pieces", Value::Bytes(pieces)),
-    ]);
-    let info_bytes = encode(&info);
-    let announce_list = Value::List(
-        trackers
-            .iter()
-            .map(|t| Value::List(vec![Value::str(t)]))
-            .collect(),
-    );
-    let torrent = encode(&Value::dict([
-        ("announce", Value::str(&trackers[0])),
-        ("announce-list", announce_list),
-        ("info", info),
-        ("piece layers", Value::Dict(layers)),
-    ]));
-    Built {
-        v1: hex::encode(Sha1::digest(&info_bytes)),
-        v2: hex::encode(Sha256::digest(&info_bytes)),
-        info: info_bytes,
-        torrent,
-        sums,
-    }
-}
-
-fn insert_tree(tree: &mut BTreeMap<Vec<u8>, Value>, path: &[String], entry: Value) {
-    let mut node = tree;
-    for part in path {
-        let child = node
-            .entry(part.as_bytes().to_vec())
-            .or_insert_with(|| Value::Dict(BTreeMap::new()));
-        let Value::Dict(d) = child else {
-            unreachable!("tree nodes are dicts")
-        };
-        node = d;
-    }
-    node.insert(Vec::new(), entry);
 }
