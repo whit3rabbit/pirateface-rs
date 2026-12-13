@@ -1,6 +1,6 @@
 [package]
 name = "pirateface"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.85"
 description = "Download Hugging Face models over BitTorrent from Pirate Face seeders, with Hugging Face fallback"
@@ -17,7 +17,7 @@ default = ["cli", "torrent"]
 # In-process BitTorrent engine (librqbit). Without it, downloads use the Pirate Face web seed and Hugging Face.
 torrent = ["dep:librqbit"]
 # The `pf` / `pirateface` binaries.
-cli = ["dep:clap", "dep:anyhow", "dep:tracing-subscriber", "dep:indicatif"]
+cli = ["dep:clap", "dep:anyhow", "dep:tracing-subscriber", "dep:indicatif", "dep:rpassword"]
 # Synchronous facade over a private tokio runtime.
 blocking = []
 
@@ -55,6 +55,7 @@ clap = { version = "4.6", features = ["derive", "env", "wrap_help"], optional = 
 anyhow = { version = "1", optional = true }
 indicatif = { version = "0.18", optional = true }
 tracing-subscriber = { version = "0.3", features = ["env-filter"], optional = true }
+rpassword = { version = "7.5", optional = true }
 
 [dev-dependencies]
 wiremock = "0.6"

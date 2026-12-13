@@ -15,12 +15,8 @@ impl Ask for Terminal {
 
     fn line(&self, prompt: &str, hidden: bool) -> Result<String> {
         if hidden {
-            // Echo cannot be turned off without a terminal crate; a key typed in the clear would sit
-            // in the scrollback, so it is taken from the environment instead.
-            return Err(Error::Refused(
-                "set PIRATEFACE_KEY to your key (from your Pirate Face settings page) and rerun"
-                    .into(),
-            ));
+            // Read from the TTY with echo off, so the key never lands in the scrollback.
+            return Ok(rpassword::prompt_password(prompt)?.trim().to_owned());
         }
         print!("{prompt}");
         std::io::stdout().flush()?;

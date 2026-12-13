@@ -8,9 +8,9 @@ find them.
 This is a Rust port of the Python [`pirateface_cli`](https://github.com/pirateface/pirateface_cli).
 `pf download` behaves like `hf download`.
 
-> Status: 0.1, in progress. Done: `download` (repo, files, revision, local dir, magnet/infohash),
-> `index [--sync]` and `find-model`. Still to port: seed, submit, restore, work, smart-seed, keep,
-> dedupe and origin.
+> Status: 0.2, in progress. Done: `download` (repo, files, revision, local dir, magnet/infohash),
+> `index [--sync|--add]`, `find-model`, `seed`, `submit` and `restore`. Still to port: per-file swarms,
+> `seed --upgrade/--hf-cache/--from-cache`, work, smart-seed, keep, dedupe and origin.
 
 ## Install
 
@@ -29,7 +29,13 @@ pf download Qwen/Qwen3-0.6B --local-dir ./qwen       # a plain folder instead of
 pf download 'magnet:?xt=urn:btih:...' --local-dir .  # any magnet, from the DHT
 pf index --sync                                      # mirror the magnet index for outages
 pf find-model ./model.safetensors                    # which listed models hold this file
+pf seed Qwen/Qwen3-0.6B                              # seed it, or package, submit and seed it
+pf submit --repo org/model ./model --dry-run         # build and show a submission, send nothing
+pf restore ~/qBittorrent/BT_backup                   # put missing .torrent metadata back
 ```
+
+Seeding is done by your own torrent client: Transmission (RPC on), qBittorrent (Web UI on) or spill.
+Local files are only read and linked into the seed folder, never changed.
 
 Stdout gets only result paths. Progress and notes go to stderr.
 
@@ -66,13 +72,20 @@ Fallbacks:
 | `PF_NO_DHT`, `PF_LISTEN` | DHT off; listen address (`0.0.0.0:0,[::]:0` form) |
 | `PF_METADATA_TIMEOUT`, `PF_STALL_TIMEOUT`, `PF_ONLY_STALL_TIMEOUT` | Seconds |
 | `PF_NO_RESCUE` | Do not ask the site to add an unlisted repo |
+| `PIRATEFACE_KEY` | Account key (`pfct_...`); else the saved key file, else a hidden prompt |
+| `PIRATEFACE_SEEDS` | Seed folder for `pf seed` |
+| `QBT_URL`, `QBT_USER`, `QBT_PASS` | qBittorrent Web UI |
+| `TR_HOST`, `TR_AUTH` | Transmission RPC (`user:pass`) |
+| `SPILL_SOCKET` | spill daemon socket |
+| `PF_HASHING_THREADS` | Files hashed at once while building a torrent (1 to 256) |
+| `PF_NO_BLOCK_PROOFS` | Submit without block proofs |
 | `PF_DEBUG`, `PF_LOG` | Logging (`PF_LOG` takes a tracing filter) |
 
 ## Library
 
 ```toml
 [dependencies]
-pirateface = { version = "0.1", default-features = false, features = ["torrent"] }
+pirateface = { version = "0.2", default-features = false, features = ["torrent"] }
 ```
 
 ```rust,no_run
@@ -107,7 +120,7 @@ let out = dl
 turbospark uses synchronous `reqwest::blocking`, so the `blocking` facade is the natural fit:
 
 ```toml
-pirateface = { version = "0.1", default-features = false, features = ["blocking", "torrent"] }
+pirateface = { version = "0.2", default-features = false, features = ["blocking", "torrent"] }
 ```
 
 ```rust,ignore
