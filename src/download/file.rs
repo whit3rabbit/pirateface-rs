@@ -1,0 +1,253 @@
+//! One file through the source order, verified before it is placed.
+
+use std::path::Path;
+use std::time::Duration;
+
+use super::context::SwarmContext;
+use super::events::{Event, Source};
+use super::plan::{Plan, PlannedFile};
+use super::{Downloader, FileOutcome};
+use crate::error::{Error, Result};
+use crate::hf::Placement;
+use crate::hf::fetch::fetch_to;
+use crate::torrent::{TorrentFile, TorrentMeta};
+use crate::util::hash::{Fingerprint, verify_file};
+
+impl Downloader {
+    fn order(
+        &self,
+        plan: &Plan,
+        f: &PlannedFile,
+        ctx: Option<&SwarmContext>,
+        tf: Option<&TorrentFile>,
+    ) -> Vec<Source> {
+        let swarm = tf.is_some() && cfg!(feature = "torrent") && self.config.use_swarm;
+        // A web seed has no piece hashes we check, so it needs a fingerprint to compare against.
+        let webseed =
+            tf.is_some() && f.fingerprint.is_some() && ctx.is_some_and(|c| !c.web_seeds.is_empty());
+        let hf = plan.hf_can_serve();
+        let mut order = Vec::new();
+        if self.config.hf_first && hf {
+            order.push(Source::HuggingFace);
+        }
+        if swarm {
+            order.push(Source::Swarm);
+        }
+        if webseed {
+            order.push(Source::WebSeed);
+        }
+        if hf && !self.config.hf_first {
+            order.push(Source::HuggingFace);
+        }
+        order
+    }
+
+    pub(crate) async fn fetch_file(
+        &self,
+        plan: &Plan,
+        ctx: Option<&SwarmContext>,
+        place: &Placement,
+        f: PlannedFile,
+    ) -> Result<FileOutcome> {
+        let etag = f.etag(&plan.commit);
+        if let Some(local) = place.existing(&plan.commit, &f.path, &etag, f.size) {
+            let size = std::fs::metadata(&local).map(|m| m.len()).unwrap_or(0);
+            (self.events)(Event::FileDone {
+                path: f.path.clone(),
+                source: Source::Cached,
+                size,
+            });
+            return Ok(FileOutcome {
+                path: f.path,
+                local,
+                source: Source::Cached,
+                size,
+            });
+        }
+        let tf = ctx.and_then(|c| c.file_for(&f, &plan.commit));
+        let order = self.order(plan, &f, ctx, tf);
+        if order.is_empty() {
+            return Err(Error::Unavailable(format!(
+                "{}: no source can serve this file",
+                f.path
+            )));
+        }
+        let stall = if plan.hf_can_serve() {
+            self.config.stall_timeout
+        } else {
+            self.config.pf_only_stall_timeout
+        };
+        let tmp = place.incomplete(&f.path, &etag);
+        let mut last = Error::Unavailable(format!("{}: no source served it", f.path));
+        for source in order {
+            (self.events)(Event::FileStart {
+                path: f.path.clone(),
+                size: f.size,
+                source,
+            });
+            let attempt = self
+                .try_source(source, plan, &f, ctx, tf, &tmp, stall)
+                .await;
+            match attempt {
+                Ok(()) => {
+                    let local = place.commit(&tmp, &plan.commit, &f.path, &etag)?;
+                    let size = std::fs::metadata(&local).map(|m| m.len()).unwrap_or(0);
+                    (self.events)(Event::FileDone {
+                        path: f.path.clone(),
+                        source,
+                        size,
+                    });
+                    return Ok(FileOutcome {
+                        path: f.path,
+                        local,
+                        source,
+                        size,
+                    });
+                }
+                Err(Error::Cancelled) => return Err(Error::Cancelled),
+                Err(e) => {
+                    (self.events)(Event::Fallback {
+                        path: f.path.clone(),
+                        from: source,
+                        reason: e.to_string(),
+                    });
+                    last = e;
+                }
+            }
+        }
+        Err(last)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn try_source(
+        &self,
+        source: Source,
+        plan: &Plan,
+        f: &PlannedFile,
+        ctx: Option<&SwarmContext>,
+        tf: Option<&TorrentFile>,
+        tmp: &Path,
+        stall: Duration,
+    ) -> Result<()> {
+        let events = self.events.clone();
+        let path = f.path.clone();
+        let size = f.size;
+        let progress = move |done: u64| {
+            events(Event::Progress {
+                path: path.clone(),
+                done,
+                size,
+            })
+        };
+        match (source, ctx, tf) {
+            (Source::HuggingFace, _, _) => {
+                let url = self.hf.file_url(&plan.repo, &plan.commit, &f.path);
+                let hf = self.hf.clone();
+                fetch_to(
+                    || hf.authed(hf.http().get(&url), &url),
+                    tmp,
+                    f.size,
+                    stall,
+                    &progress,
+                    &self.cancel,
+                )
+                .await?;
+                self.check(tmp, f).await
+            }
+            (Source::WebSeed, Some(ctx), Some(tf)) => {
+                let mut last = Error::Unavailable("no web seed".into());
+                for base in &ctx.web_seeds {
+                    let url = TorrentMeta::web_seed_url(base, &ctx.meta, tf);
+                    let client = self.webseed.clone();
+                    match fetch_to(
+                        || client.get(&url),
+                        tmp,
+                        Some(tf.size),
+                        stall,
+                        &progress,
+                        &self.cancel,
+                    )
+                    .await
+                    {
+                        Ok(()) => return self.check(tmp, f).await,
+                        Err(Error::Cancelled) => return Err(Error::Cancelled),
+                        Err(e) => last = e,
+                    }
+                }
+                Err(last)
+            }
+            #[cfg(feature = "torrent")]
+            (Source::Swarm, Some(ctx), Some(tf)) => {
+                let swarm = self.swarm().await?;
+                let src = swarm.fetch(ctx, tf, stall, &progress, &self.cancel).await?;
+                self.copy_checked(&src, tmp, f).await
+            }
+            _ => Err(Error::Unavailable(format!(
+                "{} cannot serve {}",
+                source.label(),
+                f.path
+            ))),
+        }
+    }
+
+    /// Hash a downloaded temp file against the plan's fingerprint; a mismatch deletes it.
+    async fn check(&self, tmp: &Path, f: &PlannedFile) -> Result<()> {
+        let Some(fp) = f.fingerprint.clone() else {
+            return Err(Error::Unavailable(format!(
+                "{}: no fingerprint to check these bytes against",
+                f.path
+            )));
+        };
+        let owned = tmp.to_path_buf();
+        let ok = tokio::task::spawn_blocking(move || verify_file(&owned, &fp))
+            .await
+            .map_err(|e| Error::Other(e.to_string()))??;
+        if !ok {
+            let _ = std::fs::remove_file(tmp);
+            return Err(Error::Verify {
+                path: f.path.clone(),
+                expected: "Hugging Face's fingerprint".into(),
+                actual: "different bytes".into(),
+            });
+        }
+        Ok(())
+    }
+
+    /// Copy a completed swarm file to the temp path, hashing on the way (one read instead of two).
+    /// Without a fingerprint (cached-index plans) libtorrent-style piece hashes were the check.
+    #[cfg_attr(not(feature = "torrent"), allow(dead_code))]
+    async fn copy_checked(&self, src: &Path, tmp: &Path, f: &PlannedFile) -> Result<()> {
+        let (src, dest, fp, name) = (
+            src.to_path_buf(),
+            tmp.to_path_buf(),
+            f.fingerprint.clone(),
+            f.path.clone(),
+        );
+        tokio::task::spawn_blocking(move || {
+            let size = std::fs::metadata(&src)
+                .map_err(|e| Error::io(&src, e))?
+                .len();
+            let mut hasher = fp.as_ref().map(|fp: &Fingerprint| fp.hasher(size));
+            crate::util::atomic::copy_with(&src, &dest, |chunk| {
+                if let Some(h) = hasher.as_mut() {
+                    h.update(chunk);
+                }
+            })?;
+            let (Some(fp), Some(h)) = (fp, hasher) else {
+                return Ok(());
+            };
+            let actual = h.hex();
+            if actual != fp.hex() {
+                let _ = std::fs::remove_file(&dest);
+                return Err(Error::Verify {
+                    path: name,
+                    expected: fp.hex().into(),
+                    actual,
+                });
+            }
+            Ok(())
+        })
+        .await
+        .map_err(|e| Error::Other(e.to_string()))?
+    }
+}

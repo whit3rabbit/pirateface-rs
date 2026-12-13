@@ -1,0 +1,218 @@
+//! The download orchestrator: the Rust counterpart of the Python client's huggingface_hub hook.
+//! Per file it tries the swarm, then the Pirate Face web seed, then Hugging Face (or Hugging Face first),
+//! checks the bytes against Hugging Face's fingerprint, and places them in the hub cache or a local dir.
+
+pub mod context;
+pub mod events;
+mod file;
+pub mod plan;
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use futures_util::stream::{self, StreamExt, TryStreamExt};
+use tokio_util::sync::CancellationToken;
+
+pub use events::{Event, EventSink, Source};
+pub use plan::{Plan, PlanSource, PlannedFile};
+
+use crate::api::SiteClient;
+use crate::config::Config;
+use crate::error::Result;
+use crate::hf::{HfClient, Placement, RepoCache};
+
+/// One download request.
+#[derive(Debug, Clone, Default)]
+pub struct Request {
+    pub repo: String,
+    /// Branch, tag or commit; "main" when None.
+    pub revision: Option<String>,
+    /// Only these files (exact paths). Empty means the whole repo.
+    pub files: Vec<String>,
+    /// Put files here instead of the hub cache.
+    pub local_dir: Option<PathBuf>,
+    /// Files downloaded at once (default 4).
+    pub concurrency: usize,
+}
+
+#[derive(Debug, Clone)]
+pub struct FileOutcome {
+    pub path: String,
+    pub local: PathBuf,
+    pub source: Source,
+    pub size: u64,
+}
+
+#[derive(Debug, Clone)]
+pub struct Outcome {
+    pub repo: String,
+    pub commit: String,
+    /// The snapshot folder (hub cache) or the local dir.
+    pub root: PathBuf,
+    pub files: Vec<FileOutcome>,
+}
+
+/// Shared clients and settings for downloads. Cheap to clone.
+#[derive(Clone)]
+pub struct Downloader {
+    pub(crate) config: Arc<Config>,
+    pub(crate) site: Arc<SiteClient>,
+    pub(crate) hf: Arc<HfClient>,
+    pub(crate) webseed: reqwest::Client,
+    pub(crate) events: EventSink,
+    pub(crate) cancel: CancellationToken,
+    #[cfg(feature = "torrent")]
+    pub(crate) swarm: Arc<tokio::sync::OnceCell<Arc<crate::swarm::Swarm>>>,
+}
+
+impl Downloader {
+    pub fn new(config: Config) -> Result<Self> {
+        Ok(Downloader {
+            site: Arc::new(SiteClient::new(&config)?),
+            hf: Arc::new(HfClient::new(&config)?),
+            webseed: crate::net::webseed_client()?,
+            config: Arc::new(config),
+            events: events::silent(),
+            cancel: CancellationToken::new(),
+            #[cfg(feature = "torrent")]
+            swarm: Arc::new(tokio::sync::OnceCell::new()),
+        })
+    }
+
+    pub fn with_events(mut self, sink: EventSink) -> Self {
+        self.events = sink;
+        self
+    }
+
+    pub fn with_cancel(mut self, cancel: CancellationToken) -> Self {
+        self.cancel = cancel;
+        self
+    }
+
+    /// Cancelling this token stops every download in progress.
+    pub fn cancel_token(&self) -> &CancellationToken {
+        &self.cancel
+    }
+
+    pub fn config(&self) -> &Config {
+        &self.config
+    }
+
+    pub fn site(&self) -> &SiteClient {
+        &self.site
+    }
+
+    pub fn hf(&self) -> &HfClient {
+        &self.hf
+    }
+
+    /// Resolve what `req` covers without downloading anything.
+    pub async fn plan(&self, req: &Request) -> Result<Plan> {
+        let resolved =
+            plan::resolve(&self.hf, &self.site, &req.repo, req.revision.as_deref()).await;
+        let mut plan = match resolved {
+            #[cfg(feature = "torrent")]
+            Err(crate::Error::Unreachable(why)) if !self.config.disabled => {
+                // Both Hugging Face and Pirate Face are down: the cached index is the last stand-in.
+                match crate::index::mirror::listing(self, &req.repo).await {
+                    Ok(Some(l)) => plan::from_listing(
+                        &req.repo,
+                        req.revision.as_deref().unwrap_or("main"),
+                        l,
+                        PlanSource::IndexStandIn,
+                    )?,
+                    _ => return Err(crate::Error::Unreachable(why)),
+                }
+            }
+            other => other?,
+        };
+        plan::select(&mut plan, &req.files)?;
+        Ok(plan)
+    }
+
+    /// Download a repo (or some of its files) and return where everything is.
+    pub async fn download(&self, req: &Request) -> Result<Outcome> {
+        let plan = self.plan(req).await?;
+        let bytes = plan.files.iter().filter_map(|f| f.size).sum();
+        let from = match plan.source {
+            PlanSource::HuggingFace => "Hugging Face",
+            PlanSource::PirateFaceOnly => "Pirate Face (only Pirate Face has it)",
+            PlanSource::ListingStandIn => "Pirate Face's listing (Hugging Face did not answer)",
+            PlanSource::IndexStandIn => {
+                "the cached index (Pirate Face and Hugging Face did not answer)"
+            }
+        };
+        (self.events)(Event::Plan {
+            repo: plan.repo.clone(),
+            commit: plan.commit.clone(),
+            files: plan.files.len(),
+            bytes,
+            from: from.into(),
+        });
+        let placement = match &req.local_dir {
+            Some(dir) => Placement::Local(dir.clone()),
+            None => Placement::Cache(RepoCache::new(&self.config.hf_cache, &plan.repo)),
+        };
+        let ctx = if self.config.disabled {
+            None
+        } else {
+            match context::build(&self.config, &self.site, &plan, &self.events).await {
+                Ok(c) => c,
+                Err(e) => self.index_context(&plan, e).await,
+            }
+        };
+        let concurrency = req.concurrency.max(1);
+        let files: Vec<FileOutcome> = stream::iter(plan.files.iter().cloned())
+            .map(|f| self.fetch_file(&plan, ctx.as_ref(), &placement, f))
+            .buffer_unordered(concurrency)
+            .try_collect()
+            .await?;
+        if let Placement::Cache(c) = &placement {
+            c.write_ref(&plan.revision, &plan.commit)?;
+        }
+        let mut files = files;
+        files.sort_by(|a, b| a.path.cmp(&b.path));
+        Ok(Outcome {
+            repo: plan.repo.clone(),
+            root: placement.root(&plan.commit),
+            commit: plan.commit,
+            files,
+        })
+    }
+
+    /// The site could not answer: the cached index names the swarm instead, when it lists the repo.
+    async fn index_context(&self, plan: &Plan, why: crate::Error) -> Option<context::SwarmContext> {
+        #[cfg(feature = "torrent")]
+        match crate::index::mirror::context(self, &plan.repo, plan.listing.as_ref()).await {
+            Ok(Some(c)) => {
+                (self.events)(Event::Note(format!(
+                    "Pirate Face: {why}; using the cached index"
+                )));
+                return Some(c);
+            }
+            Ok(None) => {}
+            Err(e) => (self.events)(Event::Note(format!("cached index: {e}"))),
+        }
+        #[cfg(not(feature = "torrent"))]
+        let _ = plan;
+        (self.events)(Event::Note(format!("Pirate Face: {why}")));
+        None
+    }
+
+    /// One file, like hf_hub_download: returns its local path.
+    pub async fn get(&self, repo: &str, revision: Option<&str>, path: &str) -> Result<PathBuf> {
+        let req = Request {
+            repo: repo.into(),
+            revision: revision.map(Into::into),
+            files: vec![path.into()],
+            ..Request::default()
+        };
+        let out = self.download(&req).await?;
+        Ok(out
+            .files
+            .into_iter()
+            .next()
+            .map(|f| f.local)
+            .unwrap_or(out.root))
+    }
+}

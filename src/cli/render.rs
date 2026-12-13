@@ -1,0 +1,162 @@
+//! Turns download events into progress bars and one-line notes on stderr. Stdout is left for results
+//! (paths), so `pf download` composes in scripts like `hf download`.
+
+use std::collections::HashMap;
+use std::io::IsTerminal;
+use std::sync::{Arc, Mutex};
+
+use indicatif::{MultiProgress, ProgressBar, ProgressDrawTarget, ProgressStyle};
+
+use pirateface::download::{Event, EventSink, Source};
+use pirateface::util::size::human;
+
+#[derive(Default)]
+pub struct Summary {
+    pub by_source: HashMap<Source, usize>,
+}
+
+pub struct Renderer {
+    multi: MultiProgress,
+    bars: Mutex<HashMap<String, ProgressBar>>,
+    quiet: bool,
+    pub summary: Mutex<Summary>,
+}
+
+/// ANSI styling only on a terminal that shows it.
+pub fn ansi() -> bool {
+    std::io::stderr().is_terminal()
+        && std::env::var_os("NO_COLOR").is_none()
+        && std::env::var("TERM").map(|t| t != "dumb").unwrap_or(true)
+}
+
+pub fn dim(s: &str) -> String {
+    if ansi() {
+        format!("\x1b[2m{s}\x1b[0m")
+    } else {
+        s.to_owned()
+    }
+}
+
+impl Renderer {
+    pub fn new(quiet: bool) -> Arc<Self> {
+        let target = if quiet || !std::io::stderr().is_terminal() {
+            ProgressDrawTarget::hidden()
+        } else {
+            ProgressDrawTarget::stderr()
+        };
+        Arc::new(Renderer {
+            multi: MultiProgress::with_draw_target(target),
+            bars: Mutex::new(HashMap::new()),
+            quiet,
+            summary: Mutex::default(),
+        })
+    }
+
+    pub fn note(&self, label: &str, text: &str) {
+        if self.quiet {
+            return;
+        }
+        let line = format!("{}{text}", dim(&format!("{label:<13}")));
+        // A hidden draw target (stderr piped) drops println, so write the line directly there.
+        if self.multi.is_hidden() {
+            eprintln!("{line}");
+        } else {
+            let _ = self.multi.println(line);
+        }
+    }
+
+    fn bar(&self, path: &str, size: Option<u64>, source: Source) -> ProgressBar {
+        let style = ProgressStyle::with_template(
+            "{prefix:.dim} {wide_msg} {bytes}/{total_bytes} {binary_bytes_per_sec} {eta}",
+        )
+        .unwrap_or_else(|_| ProgressStyle::default_bar());
+        let bar = self
+            .multi
+            .add(ProgressBar::new(size.unwrap_or(0)).with_style(style));
+        bar.set_prefix(format!("{:<12}", source.label()));
+        bar.set_message(path.to_owned());
+        bar
+    }
+
+    pub fn handle(&self, event: Event) {
+        match event {
+            Event::Plan {
+                repo,
+                commit,
+                files,
+                bytes,
+                from,
+            } => {
+                let short = &commit[..commit.len().min(12)];
+                self.note(
+                    "repo",
+                    &format!(
+                        "{repo} @ {short}: {files} files, {} (file list from {from})",
+                        human(bytes)
+                    ),
+                );
+            }
+            Event::FileStart { path, size, source } => {
+                let bar = self.bar(&path, size, source);
+                if let Some(old) = self.bars.lock().ok().and_then(|mut b| b.insert(path, bar)) {
+                    old.finish_and_clear();
+                }
+            }
+            Event::Progress { path, done, .. } => {
+                if let Some(bar) = self.bars.lock().ok().and_then(|b| b.get(&path).cloned()) {
+                    bar.set_position(done);
+                }
+            }
+            Event::Fallback { path, from, reason } => {
+                if let Some(bar) = self.bars.lock().ok().and_then(|mut b| b.remove(&path)) {
+                    bar.finish_and_clear();
+                }
+                self.note(
+                    "retry",
+                    &format!(
+                        "{path}: {} failed ({reason}); trying the next source",
+                        from.label()
+                    ),
+                );
+            }
+            Event::FileDone { path, source, size } => {
+                if let Some(bar) = self.bars.lock().ok().and_then(|mut b| b.remove(&path)) {
+                    bar.finish_and_clear();
+                }
+                if let Ok(mut s) = self.summary.lock() {
+                    *s.by_source.entry(source).or_default() += 1;
+                }
+                if source != Source::Cached {
+                    self.note(source.label(), &format!("{path} ({})", human(size)));
+                }
+            }
+            Event::Note(text) => self.note("note", &text),
+        }
+    }
+
+    pub fn sink(self: &Arc<Self>) -> EventSink {
+        let me = self.clone();
+        Arc::new(move |e| me.handle(e))
+    }
+
+    pub fn finish(&self) {
+        let counts = self
+            .summary
+            .lock()
+            .map(|s| s.by_source.clone())
+            .unwrap_or_default();
+        let order = [
+            Source::Swarm,
+            Source::WebSeed,
+            Source::HuggingFace,
+            Source::Cached,
+        ];
+        let parts: Vec<String> = order
+            .iter()
+            .filter_map(|s| counts.get(s).map(|n| format!("{n} from {}", s.label())))
+            .collect();
+        if !parts.is_empty() {
+            self.note("done", &parts.join(", "));
+        }
+    }
+}

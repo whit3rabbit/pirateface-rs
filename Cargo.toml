@@ -1,0 +1,74 @@
+[package]
+name = "pirateface"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+description = "Download Hugging Face models over BitTorrent from Pirate Face seeders, with Hugging Face fallback"
+license = "MIT"
+readme = "README.md"
+homepage = "https://pirateface.co"
+repository = "https://github.com/pirateface/pirateface_cli"
+keywords = ["huggingface", "bittorrent", "models", "download", "torrent"]
+categories = ["command-line-utilities", "network-programming"]
+exclude = ["/.github", "/scripts", "/tests/fixtures/large"]
+
+[features]
+default = ["cli", "torrent"]
+# In-process BitTorrent engine (librqbit). Without it, downloads use the Pirate Face web seed and Hugging Face.
+torrent = ["dep:librqbit"]
+# The `pf` / `pirateface` binaries.
+cli = ["dep:clap", "dep:anyhow", "dep:tracing-subscriber", "dep:indicatif"]
+# Synchronous facade over a private tokio runtime.
+blocking = []
+
+[[bin]]
+name = "pf"
+path = "src/bin/pf.rs"
+required-features = ["cli"]
+
+[[bin]]
+name = "pirateface"
+path = "src/bin/pirateface.rs"
+required-features = ["cli"]
+
+[dependencies]
+data-encoding = "2.11"
+dirs = "7"
+hex = "0.4"
+percent-encoding = "2.3"
+regex = "1.13"
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "json", "stream", "http2"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha1 = "0.11"
+sha2 = "0.11"
+tempfile = "3.27"
+thiserror = "2"
+tokio = { version = "1.54", features = ["rt-multi-thread", "macros", "fs", "io-util", "time", "sync", "signal"] }
+tokio-util = "0.7"
+futures-util = "0.3"
+tracing = "0.1"
+url = "2.5"
+
+librqbit = { version = "9.1", default-features = false, features = ["rust-tls", "disable-upload"], optional = true }
+clap = { version = "4.6", features = ["derive", "env", "wrap_help"], optional = true }
+anyhow = { version = "1", optional = true }
+indicatif = { version = "0.18", optional = true }
+tracing-subscriber = { version = "0.3", features = ["env-filter"], optional = true }
+
+[dev-dependencies]
+wiremock = "0.6"
+tokio = { version = "1.54", features = ["macros", "rt-multi-thread"] }
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+dbg_macro = "warn"
+todo = "warn"
+unwrap_used = "warn"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "symbols"

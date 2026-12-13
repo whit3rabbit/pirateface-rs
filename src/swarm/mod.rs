@@ -1,0 +1,174 @@
+//! The in-process BitTorrent engine (librqbit). One session per process; a torrent is added the first
+//! time one of its files is wanted and then reused, with the wanted-file set growing per request.
+//! librqbit joins hybrid torrents by their v1 infohash; v2-only swarms are not supported.
+
+mod magnet;
+mod wait;
+
+use std::collections::{HashMap, HashSet};
+use std::net::{Ipv6Addr, SocketAddr};
+use std::num::NonZeroU32;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+
+use librqbit::dht::DhtPersistenceConfig;
+use librqbit::limits::LimitsConfig;
+use librqbit::{
+    AddTorrent, AddTorrentOptions, DhtSessionConfig, ListenerOptions, ManagedTorrent, Session,
+    SessionOptions,
+};
+use tokio::sync::Mutex;
+use tokio_util::sync::CancellationToken;
+
+pub use magnet::download_magnet;
+
+use crate::api::TRACKERS;
+use crate::config::Config;
+use crate::download::Downloader;
+use crate::download::context::SwarmContext;
+use crate::error::{Error, Result};
+use crate::torrent::TorrentFile;
+
+struct Open {
+    handle: Arc<ManagedTorrent>,
+    wanted: HashSet<usize>,
+}
+
+pub struct Swarm {
+    session: Arc<Session>,
+    root: PathBuf,
+    config: Arc<Config>,
+    open: Mutex<HashMap<String, Open>>,
+}
+
+pub(crate) fn engine(e: impl std::fmt::Display) -> Error {
+    Error::Unavailable(format!("swarm: {e}"))
+}
+
+impl Swarm {
+    pub async fn new(config: Arc<Config>) -> Result<Self> {
+        let root = config.swarm_dir();
+        std::fs::create_dir_all(&root).map_err(|e| Error::io(&root, e))?;
+        let nz = |v: u32| NonZeroU32::new(v);
+        let dht = (!config.no_dht).then(|| DhtSessionConfig {
+            persistence: Some(DhtPersistenceConfig {
+                dump_interval: None,
+                config_filename: Some(config.cache_dir.join("dht.json")),
+            }),
+            ..DhtSessionConfig::default()
+        });
+        let opts = SessionOptions {
+            dht,
+            listen: Some(ListenerOptions {
+                listen_addr: SocketAddr::from((Ipv6Addr::UNSPECIFIED, config.listen_port)),
+                // The router port mapping can outlive Ctrl-C by tens of seconds; the Python client turns it off too.
+                enable_upnp_port_forwarding: false,
+                ..ListenerOptions::default()
+            }),
+            ratelimits: LimitsConfig {
+                upload_bps: nz(config.upload_rate),
+                download_bps: nz(config.download_rate),
+            },
+            disable_upload: config.no_upload,
+            client_name_and_version: Some(crate::net::user_agent()),
+            ..SessionOptions::default()
+        };
+        let session = Session::new_with_opts(root.clone(), opts)
+            .await
+            .map_err(engine)?;
+        Ok(Swarm {
+            session,
+            root,
+            config,
+            open: Mutex::new(HashMap::new()),
+        })
+    }
+
+    pub fn session(&self) -> &Arc<Session> {
+        &self.session
+    }
+
+    /// Where a torrent's files land: one folder per v1 infohash, paths as the torrent lists them.
+    pub fn folder(&self, v1: &str) -> PathBuf {
+        self.root.join(v1)
+    }
+
+    /// Download one file of a listed torrent and return its path once every byte is verified by piece hash.
+    pub async fn fetch(
+        &self,
+        ctx: &SwarmContext,
+        file: &TorrentFile,
+        stall: Duration,
+        progress: &(dyn Fn(u64) + Send + Sync),
+        cancel: &CancellationToken,
+    ) -> Result<PathBuf> {
+        let v1 = ctx.meta.info_hash_v1.clone();
+        let handle = {
+            let mut open = self.open.lock().await;
+            match open.get_mut(&v1) {
+                Some(o) => {
+                    // librqbit refuses a new file selection while the torrent is still initializing.
+                    o.handle.wait_until_initialized().await.map_err(engine)?;
+                    o.wanted.insert(file.index);
+                    self.session
+                        .update_only_files(&o.handle, &o.wanted)
+                        .await
+                        .map_err(engine)?;
+                    o.handle.clone()
+                }
+                None => {
+                    let mut trackers: Vec<String> = ctx.magnet.trackers.clone();
+                    trackers.extend(TRACKERS.iter().map(|t| t.to_string()));
+                    trackers.dedup();
+                    let opts = AddTorrentOptions {
+                        only_files: Some(vec![file.index]),
+                        overwrite: true,
+                        output_folder: Some(self.folder(&v1).to_string_lossy().into_owned()),
+                        trackers: Some(trackers),
+                        ..AddTorrentOptions::default()
+                    };
+                    let bytes = ctx.meta.info_only_torrent();
+                    let resp = self
+                        .session
+                        .add_torrent(AddTorrent::from_bytes(bytes), Some(opts))
+                        .await
+                        .map_err(engine)?;
+                    let handle = resp
+                        .into_handle()
+                        .ok_or_else(|| engine("the engine did not start the torrent"))?;
+                    let wanted = HashSet::from([file.index]);
+                    open.insert(
+                        v1.clone(),
+                        Open {
+                            handle: handle.clone(),
+                            wanted,
+                        },
+                    );
+                    handle
+                }
+            }
+        };
+        wait::file_complete(&handle, file, stall, progress, cancel).await?;
+        Ok(file
+            .path
+            .split('/')
+            .fold(self.folder(&v1), |p, part| p.join(part)))
+    }
+
+    /// The default timeout for metadata from peers.
+    pub fn metadata_timeout(&self) -> Duration {
+        self.config.metadata_timeout
+    }
+}
+
+impl Downloader {
+    /// The process-wide swarm, started on first use.
+    pub async fn swarm(&self) -> Result<Arc<Swarm>> {
+        let config = self.config.clone();
+        self.swarm
+            .get_or_try_init(|| async move { Swarm::new(config).await.map(Arc::new) })
+            .await
+            .cloned()
+    }
+}

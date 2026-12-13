@@ -1,0 +1,119 @@
+//! The site's answers mapped exactly as the Python client maps them, against a local mock server.
+
+#![allow(clippy::unwrap_used)] // panics are the failure signal in tests
+
+mod common;
+
+use pirateface::Error;
+use pirateface::api::{SiteAnswer, SiteClient};
+use wiremock::matchers::{method, path, query_param};
+use wiremock::{Mock, MockServer, ResponseTemplate};
+
+async fn client(server: &MockServer) -> SiteClient {
+    let dir = tempfile::tempdir().unwrap();
+    SiteClient::new(&common::config(
+        &server.uri(),
+        "http://127.0.0.1:9",
+        dir.path(),
+    ))
+    .unwrap()
+}
+
+async fn answer(status: u16, body: &str) -> Result<SiteAnswer, Error> {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/api/torrents"))
+        .and(query_param("repo", "org/model"))
+        .respond_with(ResponseTemplate::new(status).set_body_string(body))
+        .mount(&server)
+        .await;
+    client(&server).await.lookup("org/model", None).await
+}
+
+#[tokio::test]
+async fn status_mapping() {
+    assert_eq!(answer(404, "").await.unwrap(), SiteAnswer::NotListed);
+    assert_eq!(
+        answer(403, r#"{"error":"license"}"#).await.unwrap(),
+        SiteAnswer::LicenseRequired
+    );
+    assert_eq!(answer(400, "").await.unwrap(), SiteAnswer::Unusable);
+    assert_eq!(answer(200, "[1,2]").await.unwrap(), SiteAnswer::Unusable);
+    // HTML from a proxy is an outage, never "accept the licence".
+    assert!(matches!(
+        answer(403, "<html>blocked</html>").await,
+        Err(Error::Unreachable(_))
+    ));
+    assert!(matches!(answer(503, "").await, Err(Error::Unreachable(_))));
+    assert!(matches!(answer(429, "").await, Err(Error::Unreachable(_))));
+    let found = answer(200, r#"{"repoId":"org/model","revision":"abc","hf":false,"files":[{"path":"a","sha256":"00"}]}"#).await.unwrap();
+    let entry = found.entry().unwrap();
+    assert!(entry.pf_only());
+    assert_eq!(entry.sha256s().get("a"), Some(&"00"));
+}
+
+#[tokio::test]
+async fn never_follows_redirects() {
+    let server = MockServer::start().await;
+    Mock::given(path("/api/torrents"))
+        .respond_with(
+            ResponseTemplate::new(302).insert_header("location", "https://elsewhere.example/steal"),
+        )
+        .mount(&server)
+        .await;
+    assert!(matches!(
+        client(&server).await.lookup("org/model", None).await,
+        Err(Error::Unreachable(_))
+    ));
+}
+
+#[tokio::test]
+async fn outage_latch_and_answer_memo() {
+    let server = MockServer::start().await;
+    Mock::given(path("/api/torrents"))
+        .respond_with(ResponseTemplate::new(500))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let c = client(&server).await;
+    assert!(c.lookup("a/b", None).await.is_err());
+    // Within the latch, no second request is made.
+    assert!(matches!(
+        c.lookup("c/d", None).await,
+        Err(Error::Unreachable(_))
+    ));
+
+    let server = MockServer::start().await;
+    Mock::given(path("/api/torrents"))
+        .respond_with(ResponseTemplate::new(404))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let c = client(&server).await;
+    for _ in 0..3 {
+        assert_eq!(c.lookup("a/b", None).await.unwrap(), SiteAnswer::NotListed);
+    }
+}
+
+#[tokio::test]
+async fn torrent_bytes_only_from_site_paths() {
+    let server = MockServer::start().await;
+    Mock::given(path("/api/torrents/x.torrent"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(b"d4:infodee".to_vec()))
+        .mount(&server)
+        .await;
+    let c = client(&server).await;
+    assert!(
+        c.torrent_bytes("/api/torrents/x.torrent")
+            .await
+            .unwrap()
+            .is_some()
+    );
+    assert!(
+        c.torrent_bytes("https://evil.example/x.torrent")
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert!(c.torrent_bytes("//evil.example/x").await.unwrap().is_none());
+}

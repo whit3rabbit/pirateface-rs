@@ -1,0 +1,29 @@
+[graph]
+all-features = true
+
+[advisories]
+version = 2
+yanked = "deny"
+ignore = [
+  # ringbuf 0.4 via librqbit-utp: the double free needs an element whose Drop panics; librqbit-utp only
+  # stores u8 (SharedRb<Heap<u8>>, stream_tx.rs). Remove when librqbit moves to ringbuf >= 0.5.2.
+  { id = "RUSTSEC-2026-0293", reason = "unreachable: ring buffer of u8 in librqbit-utp" },
+  # chrono via librqbit-dht: unmaintained notice, no known vulnerability.
+  { id = "RUSTSEC-2026-0543", reason = "unmaintained notice for a transitive librqbit-dht dependency" },
+]
+
+[licenses]
+version = 2
+confidence-threshold = 0.9
+allow = [
+  "MIT", "Apache-2.0", "Apache-2.0 WITH LLVM-exception", "BSD-2-Clause", "BSD-3-Clause", "ISC",
+  "Unicode-3.0", "Zlib", "MPL-2.0", "CDLA-Permissive-2.0", "OpenSSL", "BSL-1.0", "0BSD",
+]
+
+[bans]
+multiple-versions = "allow"
+wildcards = "deny"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
