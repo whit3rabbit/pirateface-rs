@@ -238,6 +238,8 @@ async fn a_tampered_manifest_cannot_delete_outside_the_directory() {
     std::fs::create_dir_all(&fleet).unwrap();
     let victim = root.path().join("victim.bin");
     std::fs::write(&victim, vec![0u8; 80]).unwrap();
+    // Only the symlink case (Unix) adds a second entry.
+    #[cfg_attr(not(unix), allow(unused_mut))]
     let mut bad = vec![HeldFile {
         path: "victim.bin".into(),
         file_root: "r".into(),

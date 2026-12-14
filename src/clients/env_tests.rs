@@ -3,13 +3,17 @@
 
 #![allow(clippy::unwrap_used)] // panics are the failure signal in tests
 
+#[cfg(unix)]
 use std::path::PathBuf;
 
 use super::qbittorrent::env_login;
+// The spill client is a Unix socket, so it is not built elsewhere.
+#[cfg(unix)]
 use super::spill::default_socket_in;
 use super::transmission::env_endpoint;
 use crate::config::test_env;
 
+#[cfg(unix)]
 fn home() -> PathBuf {
     dirs::home_dir().unwrap()
 }
@@ -61,6 +65,7 @@ fn transmission_auth_is_basic() {
     assert_eq!(auth.as_deref(), Some("Basic dXNlcjpwYXNz"));
 }
 
+#[cfg(unix)]
 #[test]
 fn spill_socket_wins_and_expands_home() {
     let env = test_env(&[("SPILL_SOCKET", "/run/s.sock"), ("XDG_RUNTIME_DIR", "/r")]);
@@ -70,6 +75,7 @@ fn spill_socket_wins_and_expands_home() {
     assert_eq!(default_socket_in(&env, false), home().join("s.sock"));
 }
 
+#[cfg(unix)]
 #[test]
 fn spill_platform_defaults() {
     let env = test_env(&[("XDG_RUNTIME_DIR", "/run/user/1")]);
