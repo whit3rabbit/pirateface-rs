@@ -15,6 +15,8 @@ const ABOUT: &str = "Get a model from Pirate Face seeders, checked against Huggi
 
   pf download <repo|magnet>    swarm, then Hugging Face -- or the DHT from a magnet
   pf seed <repo|magnet> [DIR]  seed it on Pirate Face, or submit it and seed it
+  pf seed --hf-cache|--from-cache|--update-per-file|--upgrade|--update-trackers
+                               seed in bulk, add per-file swarms, move v1 torrents to hybrid
   pf submit --repo R DIR       package a folder and submit the listing
   pf restore PATH...           put a missing .torrent back on a listing
   pf index [--sync|--add]      show the cached magnet index, mirror it, or add it to a client

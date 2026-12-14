@@ -1,3 +1,29 @@
+# Build output
 /target
+*.profraw
+lcov.info
+
+# Partial downloads written next to their destination
 *.part
+
+# Secrets: Pirate Face keys, tokens, local env files. Never commit these.
+.env
+.env.*
+*.key
+pfct_*
+
+# Local tool state
+.syntext/
+.claude/settings.local.json
+.idea/
+.vscode/
+*.swp
+*~
 .DS_Store
+Thumbs.db
+
+# Smoke-run and scratch folders (seed links, HF caches, downloaded models)
+/scratch/
+/smoke*/
+*.safetensors
+*.gguf

@@ -58,6 +58,13 @@ pub enum Error {
     /// A seed, submit or restore step refused to go on; the message says why and what to do.
     #[error("{0}")]
     Refused(String),
+    /// `-y` and no torrent client answered: nothing was submitted; the user has to open the .torrent.
+    #[error("no torrent client answered for {repo}; open {} and save to {}", torrent.display(), save_dir.display())]
+    NeedsYou {
+        repo: String,
+        torrent: PathBuf,
+        save_dir: PathBuf,
+    },
     /// The site rate-limited a submission (the CLI exits 75 so batch scripts can stop).
     #[error("{0}")]
     RateLimited(String),

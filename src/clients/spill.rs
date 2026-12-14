@@ -146,6 +146,10 @@ impl Spill {
         Ok(self.raw().await?.iter().map(Entry::from_spill).collect())
     }
 
+    pub async fn trackers(&self, id: &str) -> Result<Vec<String>> {
+        Ok(tiers(&self.call(json!({"op": "get", "id": id})).await?))
+    }
+
     pub async fn torrents_named(&self, name: &str) -> Result<Vec<Named>> {
         let mut found = Vec::new();
         for row in self

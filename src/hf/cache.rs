@@ -58,7 +58,7 @@ impl RepoCache {
         fs::read_to_string(path).ok().map(|s| s.trim().to_owned())
     }
 
-    /// Point snapshots/<commit>/<path> at blobs/<etag>: a relative symlink, or a copy where symlinks
+    /// Point `snapshots/<commit>/<path>` at `blobs/<etag>`: a relative symlink, or a copy where symlinks
     /// are unavailable (Windows without developer mode), as huggingface_hub does.
     pub fn link(&self, commit: &str, path: &str, etag: &str) -> Result<PathBuf> {
         let dest = self.snapshot_file(commit, path);

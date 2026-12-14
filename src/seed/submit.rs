@@ -69,6 +69,18 @@ pub fn build_torrent(
     Ok((paths, built))
 }
 
+/// A torrent about to be seeded, and where its files and .torrent are.
+pub struct Share<'a> {
+    pub repo: &'a str,
+    pub data: &'a [u8],
+    pub save_dir: &'a Path,
+    pub v1: &'a str,
+    pub v2: Option<&'a str>,
+    pub name: &'a str,
+    pub trackers: &'a [String],
+    pub torrent_path: &'a Path,
+}
+
 pub struct SubmitArgs {
     pub repo: String,
     pub src: PathBuf,
@@ -200,58 +212,61 @@ impl Seeder<'_> {
             &out,
             self.ask,
         )?;
-        self.start_seeding(
-            &built.torrent,
-            &save_dir,
-            &built.v1,
-            Some(&v2),
-            &name,
-            &trackers,
-            &torrent_path,
-            true,
-        )
-        .await?;
+        let share = Share {
+            repo: &a.repo,
+            data: &built.torrent,
+            save_dir: &save_dir,
+            v1: &built.v1,
+            v2: Some(&v2),
+            name: &name,
+            trackers: &trackers,
+            torrent_path: &torrent_path,
+        };
+        self.start_seeding(&share, true).await?;
         let proof = proofs::answer(site, key, &built.torrent, built.blocks.as_mut()).await;
         if let (Some(b), Some(p)) = (body.as_object_mut(), proof.as_object()) {
             b.extend(p.clone());
         }
         let (code, answer) = site.submit(key, &body).await?;
-        super::post::report_post(code, &answer, &a.repo, &a.src, &out, &torrent_path, &api)
+        super::post::report_post(code, &answer, &a.repo, &a.src, &out, &torrent_path, &api)?;
+        if self.per_file {
+            // build_torrent just hashed every file: the per-file torrents need no recheck.
+            self.seed_model(
+                &built.torrent,
+                &save_dir,
+                &built.v1,
+                true,
+                Some(&a.repo),
+                true,
+            )
+            .await;
+        }
+        Ok(())
     }
 
-    /// Hand the torrent to the user's client, or show the magnet to open by hand.
-    #[allow(clippy::too_many_arguments)]
-    pub async fn start_seeding(
-        &self,
-        data: &[u8],
-        save_dir: &Path,
-        v1: &str,
-        v2: Option<&str>,
-        name: &str,
-        trackers: &[String],
-        torrent_path: &Path,
-        wait: bool,
-    ) -> Result<()> {
+    /// Hand the torrent to the user's client, or show the magnet to open by hand. Under `-y` with no
+    /// client nothing can wait for the user, so it stops with NeedsYou (before any POST).
+    pub async fn start_seeding(&self, s: &Share<'_>, wait: bool) -> Result<()> {
         println!("\n==> Start seeding");
-        let dir = save_dir.to_string_lossy();
-        match crate::clients::add(data, &dir, v1, false).await? {
+        let dir = s.save_dir.to_string_lossy();
+        // Per-file swarms need a v2 client (qBittorrent or spill), which should hold the model too.
+        match crate::clients::add(s.data, &dir, s.v1, self.per_file).await? {
             Some(done) => println!("    {done}"),
             None if self.ask.yes() => {
-                return Err(Error::Refused(format!(
-                    "no torrent client answered. {} Open {} and save to {}",
-                    crate::clients::HELP,
-                    torrent_path.display(),
-                    save_dir.display()
-                )));
+                return Err(Error::NeedsYou {
+                    repo: s.repo.to_owned(),
+                    torrent: s.torrent_path.to_path_buf(),
+                    save_dir: s.save_dir.to_path_buf(),
+                });
             }
             None => {
-                let link = package::magnet(v1, v2, Some(name), trackers);
+                let link = package::magnet(s.v1, s.v2, Some(s.name), s.trackers);
                 println!(
                     "    Open this magnet in your torrent client, and save the files to {}",
-                    save_dir.display()
+                    s.save_dir.display()
                 );
                 println!("    so it finds them and starts seeding.\n{link}");
-                println!("    Or open the file: {}", torrent_path.display());
+                println!("    Or open the file: {}", s.torrent_path.display());
                 if wait {
                     self.ask
                         .line("    Press Enter once it says Seeding. ", false)?;

@@ -204,6 +204,67 @@ impl Client {
             .collect())
     }
 
+    /// Every torrent in the client, normalised (Transmission: none, it has no v2).
+    pub async fn entries(&self) -> Result<Vec<Entry>> {
+        match self {
+            Client::Transmission(_) => Ok(Vec::new()),
+            Client::QBittorrent(c) => c.torrents().await,
+            #[cfg(unix)]
+            Client::Spill(c) => c.torrents().await,
+        }
+    }
+
+    pub async fn find(&self, ids: &[&str]) -> Result<Option<Entry>> {
+        Ok(find(self.entries().await?, ids))
+    }
+
+    pub async fn trackers(&self, hash: &str) -> Result<Vec<String>> {
+        match self {
+            Client::Transmission(_) => Ok(Vec::new()),
+            Client::QBittorrent(c) => c.trackers(hash).await,
+            #[cfg(unix)]
+            Client::Spill(c) => c.trackers(hash).await,
+        }
+    }
+
+    pub async fn export(&self, hash: &str) -> Result<Vec<u8>> {
+        match self {
+            Client::Transmission(_) => {
+                Err(Error::Refused("Transmission cannot export here".into()))
+            }
+            Client::QBittorrent(c) => c.export(hash).await,
+            #[cfg(unix)]
+            Client::Spill(c) => c.export(hash).await,
+        }
+    }
+
+    /// Add with the files already verified (qBittorrent skips its check; spill always verifies).
+    pub async fn add_verified(&self, data: &[u8], save_dir: &str) -> Result<()> {
+        match self {
+            Client::QBittorrent(c) => c.add_with(data, save_dir, false, true).await.map(|_| ()),
+            other => other.add(data, save_dir).await,
+        }
+    }
+
+    pub async fn add_tracker(&self, hash: &str, url: &str, ask: &dyn Ask) -> Result<()> {
+        match self {
+            Client::Transmission(_) => Ok(()),
+            Client::QBittorrent(c) => c.add_tracker(hash, url, ask).await,
+            #[cfg(unix)]
+            Client::Spill(c) => c.add_tracker(hash, url).await,
+        }
+    }
+
+    /// Remove a torrent; its files stay on disk.
+    pub async fn remove(&self, hash: &str) -> Result<()> {
+        match self {
+            Client::Transmission(_) => Err(Error::Refused("not used with Transmission".into())),
+            Client::QBittorrent(c) => c.remove(hash).await,
+            #[cfg(unix)]
+            Client::Spill(c) => c.remove(hash).await,
+        }
+    }
+
     pub async fn add_magnets(&self, urls: &[String]) -> Result<()> {
         match self {
             Client::Transmission(_) => Err(Error::Refused("needs qBittorrent or spill".into())),
@@ -246,23 +307,37 @@ pub async fn running() -> Vec<Client> {
     found
 }
 
-/// The first running v2-capable client (qBittorrent, then spill), or a refusal naming why.
-pub async fn v2_client_or_fail() -> Result<Client> {
+/// The first v2-capable client that answers (qBittorrent, then spill). Err only when one answered
+/// and refused the login, so that is said rather than mistaken for "not running".
+async fn v2_probe() -> Result<Option<Client>> {
     let mut refusal = None;
     match probe(QBittorrent::connect(), Client::QBittorrent).await {
-        Ok(Some(c)) => return Ok(c),
+        Ok(Some(c)) => return Ok(Some(c)),
         Err(e) => refusal = Some(e),
         Ok(None) => {}
     }
     #[cfg(unix)]
     match probe(Spill::connect(), Client::Spill).await {
-        Ok(Some(c)) => return Ok(c),
+        Ok(Some(c)) => return Ok(Some(c)),
         Err(e) => refusal = Some(e),
         Ok(None) => {}
     }
-    Err(refusal.unwrap_or_else(|| {
-        Error::Refused(format!("qBittorrent or spill is not reachable ({HELP})"))
-    }))
+    refusal.map_or(Ok(None), Err)
+}
+
+/// The first running v2-capable client, or None (a refused login is printed).
+pub async fn v2_client() -> Option<Client> {
+    v2_probe().await.unwrap_or_else(|e| {
+        eprintln!("    {e}");
+        None
+    })
+}
+
+/// The first running v2-capable client, or a refusal naming why.
+pub async fn v2_client_or_fail() -> Result<Client> {
+    v2_probe()
+        .await?
+        .ok_or_else(|| Error::Refused(format!("qBittorrent or spill is not reachable ({HELP})")))
 }
 
 /// Add the torrent to the first client that answers (a v2 client first when `prefer_v2`). Returns what

@@ -3,13 +3,18 @@
 //! files are only read and linked, never changed.
 
 pub mod checks;
+pub mod from_cache;
+pub mod hf_cache;
 pub mod hub;
 mod index_add;
 pub mod package;
+pub mod per_file;
 mod post;
 pub mod proofs;
 pub mod quant;
+mod report;
 pub mod submit;
+mod upgrade;
 
 use std::path::{Path, PathBuf};
 
@@ -31,11 +36,17 @@ use crate::util::patterns::{COMMIT_ANY, is_repo};
 pub struct Seeder<'a> {
     pub dl: &'a Downloader,
     pub ask: &'a dyn Ask,
+    /// Also seed each file another upload shares in its own swarm (needs a v2 client). On by default.
+    pub per_file: bool,
 }
 
 impl<'a> Seeder<'a> {
     pub fn new(dl: &'a Downloader, ask: &'a dyn Ask) -> Self {
-        Seeder { dl, ask }
+        Seeder {
+            dl,
+            ask,
+            per_file: true,
+        }
     }
 
     /// The model's snapshot folder in the Hugging Face cache, downloading it first when `download`.
@@ -165,17 +176,23 @@ impl<'a> Seeder<'a> {
                 "    This listing is v1 only. Pieces that cross a file edge also hold the next file's bytes, so the client fetches those too and rewrites the edges of your files with the same bytes (your files stay intact)."
             );
         }
-        self.start_seeding(
-            &data,
-            &save_dir,
-            &v1,
-            v2.as_deref(),
-            &name,
-            &trackers,
-            &torrent_path,
-            false,
-        )
-        .await
+        self.nudge(Some(repo), Some(&name)).await;
+        let share = submit::Share {
+            repo,
+            data: &data,
+            save_dir: &save_dir,
+            v1: &v1,
+            v2: v2.as_deref(),
+            name: &name,
+            trackers: &trackers,
+            torrent_path: &torrent_path,
+        };
+        self.start_seeding(&share, false).await?;
+        if self.per_file {
+            self.seed_model(&data, &save_dir, &v1, false, Some(repo), true)
+                .await;
+        }
+        Ok(())
     }
 
     /// `pf seed REPO [FOLDER]`.
@@ -315,6 +332,7 @@ impl<'a> Seeder<'a> {
         println!(
             "    Done. Pirate Face counts your seeding from the next announce (within 10 minutes)."
         );
+        self.nudge(None, None).await;
         Ok(())
     }
 }

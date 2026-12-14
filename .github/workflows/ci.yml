@@ -3,7 +3,7 @@ name: CI
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [master, main]
 
 permissions:
   contents: read
@@ -83,4 +83,5 @@ jobs:
       - run: cargo package --locked
       - run: |
           cargo build --release
-          for cmd in download seed submit work index find-model; do target/release/pf "$cmd" --help >/dev/null; done
+          # Add each command here as it is ported (work, smart-seed, keep, dedupe, origin).
+          for cmd in download seed submit restore index find-model; do target/release/pf "$cmd" --help >/dev/null; done

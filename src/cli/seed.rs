@@ -1,4 +1,5 @@
-//! `pf seed`: seed a listed model, or package, submit and seed one that is not listed.
+//! `pf seed`: seed a listed model, or package, submit and seed one that is not listed; plus the
+//! per-file, upgrade, tracker and cache modes.
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -23,6 +24,27 @@ pub struct Args {
     /// Hash up to N files at once while building the torrent (1 to 256; default 1 or PF_HASHING_THREADS).
     #[arg(long, value_name = "N")]
     hashing_threads: Option<usize>,
+    /// Every complete model in the Hugging Face cache, asking per model.
+    #[arg(long)]
+    hf_cache: bool,
+    /// Seed already-listed torrents from Hugging Face/Ollama cache files (qBittorrent or spill).
+    #[arg(long)]
+    from_cache: bool,
+    /// Also hash weight files under a ComfyUI models folder and match them (implies --from-cache).
+    #[arg(long, value_name = "DIR")]
+    comfyui: Option<PathBuf>,
+    /// Add per-file swarms for the models you already seed (no download, no submit).
+    #[arg(long)]
+    update_per_file: bool,
+    /// Do not also seed each shared file (1 MiB or more) in its own swarm.
+    #[arg(long)]
+    no_per_file: bool,
+    /// With a repo: relist your v1 torrent of it as hybrid. Without: switch replaced torrents.
+    #[arg(long)]
+    upgrade: bool,
+    /// With --upgrade: every v1 torrent you submitted that your client holds complete.
+    #[arg(long, requires = "upgrade")]
+    mine: bool,
     /// Add your seeding tracker to torrents already seeding.
     #[arg(long)]
     update_trackers: bool,
@@ -31,41 +53,91 @@ pub struct Args {
     yes: bool,
 }
 
+impl Args {
+    fn other_modes(&self) -> bool {
+        self.update_trackers
+            || self.update_per_file
+            || self.upgrade
+            || self.mine
+            || self.hf_cache
+            || self.from_cache
+    }
+}
+
+async fn dispatch(args: Args, seeder: &Seeder<'_>) -> anyhow::Result<()> {
+    if args.comfyui.is_some()
+        && (args.repo_id.is_some()
+            || args.update_trackers
+            || args.update_per_file
+            || args.upgrade
+            || args.hf_cache)
+    {
+        anyhow::bail!("--comfyui can't be combined with other seed modes");
+    }
+    let target = match args.repo_id.as_deref() {
+        Some(t) => Some(Target::parse(t)?),
+        None => None,
+    };
+    if let Some(Target::Magnet(m)) = target {
+        if args.revision.is_some() {
+            anyhow::bail!("--revision can't be used with a magnet or infohash");
+        }
+        if args.other_modes() {
+            anyhow::bail!("a magnet or infohash can't be combined with other seed modes");
+        }
+        let folder = args.folder.as_deref().ok_or_else(|| {
+            anyhow::anyhow!("a magnet or infohash needs a folder: pf seed <magnet> FOLDER")
+        })?;
+        if !folder.is_dir() {
+            anyhow::bail!("{} is not a folder", folder.display());
+        }
+        return Ok(seeder.seed_magnet(&m, folder).await?);
+    }
+    let repo = match target {
+        Some(Target::Repo(r)) => Some(r),
+        _ => None,
+    };
+    if args.update_trackers {
+        seeder.update_trackers().await?;
+    } else if args.update_per_file {
+        seeder.update_per_file().await?;
+    } else if args.from_cache || args.comfyui.is_some() {
+        seeder.seed_from_cache(args.comfyui).await?;
+    } else if args.upgrade {
+        match (repo, args.mine) {
+            (Some(r), _) => seeder.rebuild(&r).await?,
+            (None, true) => seeder.upgrade_mine().await?,
+            (None, false) => seeder.switch_all().await?,
+        }
+    } else if args.hf_cache {
+        seeder
+            .seed_cache(hashing_threads(args.hashing_threads)?)
+            .await?;
+    } else if let Some(r) = repo {
+        let threads = hashing_threads(args.hashing_threads)?;
+        seeder
+            .seed(
+                &r,
+                args.folder.as_deref(),
+                args.revision.as_deref(),
+                threads,
+            )
+            .await?;
+    } else {
+        anyhow::bail!(
+            "give a repo (author/model), --hf-cache, --from-cache, --update-trackers, --update-per-file or --upgrade"
+        );
+    }
+    Ok(())
+}
+
 pub async fn run(args: Args) -> anyhow::Result<ExitCode> {
     let ask = for_flags(args.yes);
     let dl = Downloader::new(Config::from_env()?)?;
-    let seeder = Seeder::new(&dl, ask.as_ref());
-    let done = async {
-        let target = args.repo_id.as_deref().map(Target::parse).transpose()?;
-        match target {
-            Some(Target::Magnet(m)) => {
-                if args.revision.is_some() {
-                    anyhow::bail!("--revision can't be used with a magnet or infohash");
-                }
-                if args.update_trackers {
-                    anyhow::bail!("a magnet or infohash can't be combined with other seed modes");
-                }
-                let folder = args.folder.as_deref().ok_or_else(|| {
-                    anyhow::anyhow!("a magnet or infohash needs a folder: pf seed <magnet> FOLDER")
-                })?;
-                if !folder.is_dir() {
-                    anyhow::bail!("{} is not a folder", folder.display());
-                }
-                seeder.seed_magnet(&m, folder).await?;
-            }
-            _ if args.update_trackers => seeder.update_trackers().await?,
-            Some(Target::Repo(repo)) => {
-                let threads = hashing_threads(args.hashing_threads)?;
-                let folder = args.folder.as_deref();
-                seeder
-                    .seed(&repo, folder, args.revision.as_deref(), threads)
-                    .await?;
-            }
-            None => anyhow::bail!(
-                "give a repo (author/model), a magnet or infohash, or --update-trackers"
-            ),
-        }
-        Ok(ExitCode::SUCCESS)
-    };
-    done.await.or_else(exit_for)
+    let mut seeder = Seeder::new(&dl, ask.as_ref());
+    seeder.per_file = !args.no_per_file;
+    match dispatch(args, &seeder).await {
+        Ok(()) => Ok(ExitCode::SUCCESS),
+        Err(e) => exit_for(e),
+    }
 }

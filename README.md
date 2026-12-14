@@ -1,21 +1,22 @@
-# pirateface
+# pirateface-rs
 
 A Rust library and CLI (`pf`) for downloading open-source models from [Pirate Face](https://pirateface.co)
 seeders over BitTorrent. Every file is checked against Hugging Face's fingerprint, and Hugging Face is
 the fallback. Files land in the standard Hugging Face cache, so any tool that reads `HF_HUB_CACHE` will
 find them.
 
-This is a Rust port of the Python [`pirateface_cli`](https://github.com/pirateface/pirateface_cli).
+This is an unofficial Rust port of the Python [`pirateface_cli`](https://github.com/pirateface/pirateface_cli).
 `pf download` behaves like `hf download`.
 
 > Status: 0.2, in progress. Done: `download` (repo, files, revision, local dir, magnet/infohash),
-> `index [--sync|--add]`, `find-model`, `seed`, `submit` and `restore`. Still to port: per-file swarms,
-> `seed --upgrade/--hf-cache/--from-cache`, work, smart-seed, keep, dedupe and origin.
+> `index [--sync|--add]`, `find-model`, `submit`, `restore`, and `seed` with per-file swarms,
+> `--upgrade`, `--hf-cache` and `--from-cache`. Still to port: `work`, smart-seed, `keep`, `dedupe` and
+> `origin`.
 
 ## Install
 
 ```bash
-cargo install pirateface
+cargo install pirateface-rs
 ```
 
 This installs two names for the same binary, `pf` and `pirateface`.
@@ -30,14 +31,19 @@ pf download 'magnet:?xt=urn:btih:...' --local-dir .  # any magnet, from the DHT
 pf index --sync                                      # mirror the magnet index for outages
 pf find-model ./model.safetensors                    # which listed models hold this file
 pf seed Qwen/Qwen3-0.6B                              # seed it, or package, submit and seed it
+pf seed --hf-cache                                   # every complete model in the Hugging Face cache
+pf seed --from-cache [--comfyui DIR]                 # listed torrents from HF/Ollama/ComfyUI files
+pf seed --update-per-file                            # per-file swarms for models you already seed
+pf seed --upgrade [org/model | --mine]               # move v1 torrents to hybrid ones
 pf submit --repo org/model ./model --dry-run         # build and show a submission, send nothing
 pf restore ~/qBittorrent/BT_backup                   # put missing .torrent metadata back
 ```
 
 Seeding is done by your own torrent client: Transmission (RPC on), qBittorrent (Web UI on) or spill.
+Per-file swarms, `--from-cache` and `--upgrade` need BitTorrent v2, so qBittorrent or spill.
 Local files are only read and linked into the seed folder, never changed.
 
-Stdout gets only result paths. Progress and notes go to stderr.
+`pf download` prints only result paths on stdout. Progress and notes go to stderr.
 
 ### How a file is fetched
 
@@ -77,6 +83,7 @@ Fallbacks:
 | `QBT_URL`, `QBT_USER`, `QBT_PASS` | qBittorrent Web UI |
 | `TR_HOST`, `TR_AUTH` | Transmission RPC (`user:pass`) |
 | `SPILL_SOCKET` | spill daemon socket |
+| `OLLAMA_MODELS` | Ollama model store for `pf seed --from-cache` (default `~/.ollama/models`; on Linux the system store is tried first) |
 | `PF_HASHING_THREADS` | Files hashed at once while building a torrent (1 to 256) |
 | `PF_NO_BLOCK_PROOFS` | Submit without block proofs |
 | `PF_DEBUG`, `PF_LOG` | Logging (`PF_LOG` takes a tracing filter) |
@@ -85,8 +92,10 @@ Fallbacks:
 
 ```toml
 [dependencies]
-pirateface = { version = "0.2", default-features = false, features = ["torrent"] }
+pirateface-rs = { version = "0.2", default-features = false, features = ["torrent"] }
 ```
+
+The package is `pirateface-rs`; in code the library is `pirateface`.
 
 ```rust,no_run
 use pirateface::download::{Downloader, Request};
@@ -120,7 +129,7 @@ let out = dl
 turbospark uses synchronous `reqwest::blocking`, so the `blocking` facade is the natural fit:
 
 ```toml
-pirateface = { version = "0.2", default-features = false, features = ["blocking", "torrent"] }
+pirateface-rs = { version = "0.2", default-features = false, features = ["blocking", "torrent"] }
 ```
 
 ```rust,ignore
@@ -159,11 +168,29 @@ Do not call the blocking client from inside an async runtime. Use `Downloader` t
 ## Development
 
 ```bash
-cargo fmt --check && cargo clippy --all-targets --all-features && cargo test --all-features
-cargo check --no-default-features && scripts/check-lines.sh
+cargo fmt --all --check && cargo clippy --all-targets --all-features && cargo test --all-features
+cargo check --no-default-features && cargo check --no-default-features --features blocking
+scripts/check-lines.sh && cargo deny check
 ```
 
-No source file may reach 400 lines (CI enforces this).
+No source file may reach 400 lines (CI enforces this). Tests run offline against fixtures and local mock
+servers. [AGENTS.md](AGENTS.md) has the layout, the rules for changes and the security invariants; it is
+written for coding agents and works as a contributor guide too.
+
+### Releasing
+
+Pushing a tag `vX.Y.Z` that equals the version in `Cargo.toml` runs `.github/workflows/release.yml`: the
+same checks as CI, then `cargo publish`. It needs a crates.io API token stored as the
+`CARGO_REGISTRY_TOKEN` secret of the `crates-io` environment (or as a repository secret).
+
+```bash
+git tag v0.2.0 && git push origin v0.2.0
+```
+
+## Changelog and security
+
+[CHANGELOG.md](CHANGELOG.md) lists what each version changed. To report a vulnerability, see
+[SECURITY.md](SECURITY.md).
 
 ## License
 

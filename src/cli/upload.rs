@@ -113,7 +113,10 @@ pub async fn submit(a: SubmitCli) -> anyhow::Result<ExitCode> {
         command: "pf submit",
         threads,
     };
-    match Seeder::new(&dl, ask.as_ref()).submit_new(args).await {
+    // As in the Python client, only `pf seed` adds per-file swarms; `pf submit` lists the model.
+    let mut seeder = Seeder::new(&dl, ask.as_ref());
+    seeder.per_file = false;
+    match seeder.submit_new(args).await {
         Ok(()) => Ok(ExitCode::SUCCESS),
         Err(e) => exit_for(e.into()),
     }

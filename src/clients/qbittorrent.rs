@@ -225,11 +225,26 @@ impl QBittorrent {
 
     /// Add .torrent bytes; returns the ids qBittorrent reports for it (newer builds only).
     pub async fn add(&self, data: &[u8], save_dir: &str, stopped: bool) -> Result<Vec<String>> {
+        self.add_with(data, save_dir, stopped, false).await
+    }
+
+    /// `skip_checking`: the files were just verified against this torrent's own hashes, so qBittorrent
+    /// seeds without re-reading them. Peers still check every block they get.
+    pub async fn add_with(
+        &self,
+        data: &[u8],
+        save_dir: &str,
+        stopped: bool,
+        skip_checking: bool,
+    ) -> Result<Vec<String>> {
         let f = |k: &str, v: &str| (k.to_owned(), v.as_bytes().to_vec(), None);
         let mut fields = vec![f("savepath", save_dir)];
         if stopped {
             fields.push(f("paused", "true"));
             fields.push(f("stopped", "true"));
+        }
+        if skip_checking {
+            fields.push(f("skip_checking", "true"));
         }
         fields.push(("torrents".into(), data.to_vec(), Some("model.torrent")));
         let answer = self.add_multipart(fields).await?;

@@ -1,16 +1,19 @@
 [package]
-name = "pirateface"
+name = "pirateface-rs"
 version = "0.2.0"
 edition = "2024"
 rust-version = "1.85"
 description = "Download Hugging Face models over BitTorrent from Pirate Face seeders, with Hugging Face fallback"
 license = "MIT"
 readme = "README.md"
-homepage = "https://pirateface.co"
-repository = "https://github.com/pirateface/pirateface_cli"
+repository = "https://github.com/whit3rabbit/pirateface-rs"
 keywords = ["huggingface", "bittorrent", "models", "download", "torrent"]
 categories = ["command-line-utilities", "network-programming"]
 exclude = ["/.github", "/scripts", "/tests/fixtures/large"]
+
+# docs.rs shows every feature, including the `blocking` client.
+[package.metadata.docs.rs]
+all-features = true
 
 [features]
 default = ["cli", "torrent"]
@@ -20,6 +23,11 @@ torrent = ["dep:librqbit"]
 cli = ["dep:clap", "dep:anyhow", "dep:tracing-subscriber", "dep:indicatif", "dep:rpassword"]
 # Synchronous facade over a private tokio runtime.
 blocking = []
+
+# Imported as `pirateface`, whatever the package is called.
+[lib]
+name = "pirateface"
+path = "src/lib.rs"
 
 [[bin]]
 name = "pf"

@@ -1,0 +1,57 @@
+name: Release
+
+# Push a tag such as v0.2.0 (it must equal the version in Cargo.toml) to publish to crates.io.
+on:
+  push:
+    tags: ["v[0-9]+.[0-9]+.[0-9]+*"]
+
+permissions:
+  contents: read
+
+# Never cancel a publish halfway; queue tags instead.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: -D warnings
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    # Store CARGO_REGISTRY_TOKEN as a secret of this environment, so only this job can read it.
+    # Add required reviewers to the environment to make each publish wait for an approval.
+    environment: crates-io
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: stable
+          components: rustfmt, clippy
+      # No build cache here: a release is built only from the tagged sources.
+      - name: Tag matches Cargo.toml
+        run: |
+          version=$(cargo metadata --no-deps --format-version 1 --locked \
+            | jq -r '.packages[] | select(.name == "pirateface-rs") | .version')
+          if [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "::error::tag $GITHUB_REF_NAME does not match Cargo.toml version $version"
+            exit 1
+          fi
+      - run: cargo fmt --all --check
+      - run: cargo clippy --all-targets --all-features --locked
+      - run: scripts/check-lines.sh
+      - run: cargo test --all-features --locked
+      - run: cargo check --no-default-features --locked
+      - run: cargo check --no-default-features --features blocking --locked
+      - name: Publish to crates.io
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+        run: |
+          if [ -z "$CARGO_REGISTRY_TOKEN" ]; then
+            echo "::error::CARGO_REGISTRY_TOKEN is not set (crates-io environment or repository secret)"
+            exit 1
+          fi
+          cargo publish --locked

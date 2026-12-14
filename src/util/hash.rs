@@ -13,7 +13,7 @@ use crate::error::{IoContext, Result};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Fingerprint {
     Sha256(String),
-    /// Git blob id: sha1("blob <size>\0" + content).
+    /// Git blob id: `sha1("blob <size>\0" + content)`.
     GitSha1(String),
 }
 

@@ -1,0 +1,38 @@
+# Changelog
+
+All notable changes to `pirateface-rs`. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
+and the crate uses [Semantic Versioning](https://semver.org/). The version tracks the minimum client
+version the Pirate Face site accepts (`/api/cli`).
+
+## [0.2.0] - unreleased
+
+First version for crates.io. Package `pirateface-rs`; the library is imported as `pirateface`; the
+binaries are `pf` and `pirateface`.
+
+### Added
+
+- `pf download`: a repo, single files, a revision, `--local-dir`, or any magnet or infohash. Each file
+  comes from the swarm, then the Pirate Face web seed, then Hugging Face (`--hf-first` reverses it),
+  and is checked against Hugging Face's fingerprint before it is placed in the Hugging Face cache.
+- Fallbacks when Hugging Face is down (the site's listing) or both are down (the cached magnet index).
+- `pf index [--sync|--add]` for the cached magnet index, and `pf find-model` to find which listed models
+  hold a local file.
+- `pf seed`: seed a listed model, or package, submit and seed one that is not listed, through
+  Transmission, qBittorrent or spill. Modes: `--hf-cache`, `--from-cache` (Hugging Face cache, Ollama
+  store, `--comfyui DIR`), `--update-per-file`, `--upgrade [REPO | --mine]` and `--update-trackers`.
+- Per-file swarms: each shared file of 1 MiB or more also seeds in its own BitTorrent v2 swarm
+  (qBittorrent or spill). On by default for `pf seed`; `--no-per-file` turns it off.
+- `pf submit` (with `--dry-run`) and `pf restore`.
+- Hybrid v1+v2 torrent builder matching the site's packing spec.
+- `blocking` feature: a synchronous client for callers without an async runtime.
+- Hidden prompt for the Pirate Face key (rpassword); the key file is saved with mode 0600.
+
+### Not yet ported
+
+`work`, smart-seed, `keep`, `dedupe` and `origin` from the Python client.
+
+## 0.1.0
+
+Development version, never published.
+
+[0.2.0]: https://github.com/whit3rabbit/pirateface-rs/releases/tag/v0.2.0

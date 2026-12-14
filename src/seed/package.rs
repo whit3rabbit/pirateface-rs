@@ -224,7 +224,7 @@ pub fn link_existing(src: &Path, dest: &Path, paths: &[String]) -> Result<usize>
     Ok(found.len())
 }
 
-/// The seed folder for a repo: author--model. An old <model> folder that already holds this torrent
+/// The seed folder for a repo: author--model. An old `<model>` folder that already holds this torrent
 /// keeps its place, so a client seeding from it is not disturbed.
 pub fn seeds_folder(seeds: &Path, repo: &str, v1: &str) -> PathBuf {
     let model = repo.split('/').nth(1).unwrap_or(repo);
