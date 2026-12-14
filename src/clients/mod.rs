@@ -374,3 +374,6 @@ pub async fn add(data: &[u8], save_dir: &str, v1: &str, prefer_v2: bool) -> Resu
         Err(Error::Refused(errors.join("; ")))
     }
 }
+
+#[cfg(test)]
+mod env_tests;

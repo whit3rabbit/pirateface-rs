@@ -6,7 +6,6 @@ mod magnet;
 mod wait;
 
 use std::collections::{HashMap, HashSet};
-use std::net::{Ipv6Addr, SocketAddr};
 use std::num::NonZeroU32;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -51,7 +50,7 @@ impl Swarm {
         let root = config.swarm_dir();
         std::fs::create_dir_all(&root).map_err(|e| Error::io(&root, e))?;
         let nz = |v: u32| NonZeroU32::new(v);
-        let dht = (!config.no_dht).then(|| DhtSessionConfig {
+        let dht = config.swarm_dht().then(|| DhtSessionConfig {
             persistence: Some(DhtPersistenceConfig {
                 dump_interval: None,
                 config_filename: Some(config.cache_dir.join("dht.json")),
@@ -61,7 +60,7 @@ impl Swarm {
         let opts = SessionOptions {
             dht,
             listen: Some(ListenerOptions {
-                listen_addr: SocketAddr::from((Ipv6Addr::UNSPECIFIED, config.listen_port)),
+                listen_addr: config.listen_addr,
                 // The router port mapping can outlive Ctrl-C by tens of seconds; the Python client turns it off too.
                 enable_upnp_port_forwarding: false,
                 ..ListenerOptions::default()
@@ -71,6 +70,8 @@ impl Swarm {
                 download_bps: nz(config.download_rate),
             },
             disable_upload: config.no_upload,
+            // Local service discovery multicasts infohashes on the LAN; the Python client turns it off.
+            disable_local_service_discovery: true,
             client_name_and_version: Some(crate::net::user_agent()),
             ..SessionOptions::default()
         };

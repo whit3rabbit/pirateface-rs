@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 
 use super::checks::{self, Answers, BodyParts, HfCheck};
 use super::{Seeder, hub, package, proofs};
+use crate::config::{Env, env_text, process_env};
 use crate::error::{Error, Result};
 use crate::torrent::hybrid::{self, Built};
 use crate::util::atomic::write_bytes;
@@ -14,10 +15,14 @@ pub const MAX_HASHING_THREADS: usize = 256;
 
 /// --hashing-threads, else PF_HASHING_THREADS, else 1 (sequential reads are gentle on HDDs).
 pub fn hashing_threads(flag: Option<usize>) -> Result<usize> {
+    hashing_threads_in(&process_env, flag)
+}
+
+pub(super) fn hashing_threads_in(env: Env, flag: Option<usize>) -> Result<usize> {
     let n = match flag {
         Some(n) => n,
-        None => match std::env::var("PF_HASHING_THREADS").map(|s| s.trim().to_owned()) {
-            Ok(raw) if !raw.is_empty() => raw.parse().map_err(|_| {
+        None => match env_text(env, "PF_HASHING_THREADS").map(|s| s.trim().to_owned()) {
+            Some(raw) if !raw.is_empty() => raw.parse().map_err(|_| {
                 Error::Refused(format!("PF_HASHING_THREADS must be a whole number from 1 to {MAX_HASHING_THREADS}, not {raw:?}"))
             })?,
             _ => 1,
@@ -275,5 +280,30 @@ impl Seeder<'_> {
         }
         println!("    Keep it running. BitTorrent shows your IP address to other peers.");
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::hashing_threads_in;
+    use crate::config::test_env;
+
+    #[test]
+    fn hashing_threads_flag_then_env_then_one() {
+        let threads = |env: &[(&str, &str)], flag| hashing_threads_in(&test_env(env), flag);
+        assert_eq!(threads(&[], None).ok(), Some(1));
+        assert_eq!(
+            threads(&[("PF_HASHING_THREADS", " 8 ")], None).ok(),
+            Some(8)
+        );
+        assert_eq!(
+            threads(&[("PF_HASHING_THREADS", "8")], Some(2)).ok(),
+            Some(2)
+        );
+        assert_eq!(threads(&[("PF_HASHING_THREADS", "")], None).ok(), Some(1));
+        for bad in ["0", "257", "four"] {
+            let e = threads(&[("PF_HASHING_THREADS", bad)], None).expect_err(bad);
+            assert!(e.to_string().contains("PF_HASHING_THREADS"), "{bad}: {e}");
+        }
     }
 }

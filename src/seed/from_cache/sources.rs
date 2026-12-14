@@ -8,6 +8,7 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
+use crate::config::{Env, env_path, process_env};
 use crate::util::hash::sha256_file;
 use crate::util::paths::folder_repo;
 use crate::util::patterns::WEIGHT;
@@ -98,8 +99,11 @@ pub fn huggingface(root: &Path) -> (Snapshots, Blobs) {
 
 /// OLLAMA_MODELS, else the first of the usual places that looks like a store.
 pub fn ollama_root() -> PathBuf {
-    if let Some(p) = std::env::var_os("OLLAMA_MODELS").filter(|p| !p.is_empty()) {
-        let p = PathBuf::from(p);
+    ollama_root_in(&process_env)
+}
+
+pub(super) fn ollama_root_in(env: Env) -> PathBuf {
+    if let Some(p) = env_path(env, "OLLAMA_MODELS") {
         return match (p.strip_prefix("~"), dirs::home_dir()) {
             (Ok(rest), Some(home)) => home.join(rest),
             _ => p,
@@ -249,4 +253,18 @@ pub fn source_for(
         }
     }
     None
+}
+
+#[cfg(test)]
+mod env_tests {
+    use super::ollama_root_in;
+    use crate::config::test_env;
+
+    #[test]
+    fn ollama_models_wins_and_expands_home() {
+        let root = |v: &str| ollama_root_in(&test_env(&[("OLLAMA_MODELS", v)]));
+        assert_eq!(root("/srv/ollama"), std::path::PathBuf::from("/srv/ollama"));
+        let home = dirs::home_dir().unwrap_or_default();
+        assert_eq!(root("~/models"), home.join("models"));
+    }
 }

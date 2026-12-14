@@ -7,6 +7,7 @@ use reqwest::{Client, StatusCode};
 use serde_json::Value;
 
 use super::{Entry, Named, Recheck, multipart};
+use crate::config::{Env, env_text, process_env};
 use crate::error::{Error, Result};
 
 pub struct QBittorrent {
@@ -21,17 +22,23 @@ pub enum Body<'a> {
     Multipart(Vec<u8>, String),
 }
 
+/// QBT_URL (default the local Web UI), and QBT_USER/QBT_PASS when the UI wants a login.
+pub(super) fn env_login(env: Env) -> (String, Option<String>, String) {
+    let base = env_text(env, "QBT_URL")
+        .filter(|u| !u.is_empty())
+        .unwrap_or_else(|| "http://localhost:8080".into())
+        .trim_end_matches('/')
+        .to_owned();
+    let user = env_text(env, "QBT_USER")
+        .map(|u| u.trim().to_owned())
+        .filter(|u| !u.is_empty());
+    (base, user, env_text(env, "QBT_PASS").unwrap_or_default())
+}
+
 impl QBittorrent {
     pub async fn connect() -> Result<Self> {
-        let base = std::env::var("QBT_URL")
-            .ok()
-            .filter(|u| !u.is_empty())
-            .unwrap_or_else(|| "http://localhost:8080".into())
-            .trim_end_matches('/')
-            .to_owned();
-        let user = std::env::var("QBT_USER").map(|u| u.trim().to_owned()).ok();
-        let pass = std::env::var("QBT_PASS").unwrap_or_default();
-        Self::connect_to(base, user.filter(|u| !u.is_empty()), &pass).await
+        let (base, user, pass) = env_login(&process_env);
+        Self::connect_to(base, user, &pass).await
     }
 
     /// Log in to the Web UI at `base` (no login when `user` is None).

@@ -26,6 +26,25 @@ binaries are `pf` and `pirateface`.
 - Hybrid v1+v2 torrent builder matching the site's packing spec.
 - `blocking` feature: a synchronous client for callers without an async runtime.
 - Hidden prompt for the Pirate Face key (rpassword); the key file is saved with mode 0600.
+- `PF_NO_INCOMING`: listen on loopback only, which also turns the swarm's DHT off. `PF_LISTEN` now binds
+  the address it names (it used only the port), and an unusable value is an error. `Config::listen_port`
+  is now `Config::listen_addr`.
+- `Config::debug` is gone: nothing read it. `PF_DEBUG` and `PF_LOG` set the CLI's log filter; library
+  callers set up their own `tracing` subscriber.
+- ANSI styling on Windows only inside Windows Terminal (`WT_SESSION`), as in the Python client.
+- The swarm no longer announces torrents by local service discovery (LAN multicast), as in the Python
+  client.
+- `docs/ENV.md`: every environment variable, with defaults and Python parity.
+- Downloads into the Hugging Face cache lock each blob (`.locks/<repo>/<etag>.lock`, as
+  huggingface_hub does). Two paths with the same content no longer share one `.incomplete` file: the
+  blob is fetched once and linked twice, and pf and huggingface_hub no longer write the same blob at once.
+- Ctrl-C ends `pf` within 2 s, even while a long hash (seed, submit, origin, find-model) is running.
+- `pf work`: lookahead spans are shared by all hashing threads. Peak memory is about
+  (2 x threads + connections) x 32 MiB, not threads x (connections + 1) x 32 MiB. One thread is unchanged.
+- A swarm download no longer holds up other files while a torrent re-checks its data, and cancel
+  stops that wait.
+- `pf smart-seed` keeps a file it was told to evict when its torrent cannot leave the session.
+  `fleet::Engine::release` now returns `Result<()>`.
 - MSRV is Rust 1.100 (`atoi` 3.1, pulled in through librqbit, needs at least 1.86).
 - `pf work`: lease a queued model, stream it from Hugging Face through memory, build and submit the
   hybrid torrent. Resumable checkpoints are compatible with the Python client's.

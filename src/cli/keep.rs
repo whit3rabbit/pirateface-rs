@@ -116,8 +116,7 @@ async fn run_publish(a: PublishArgs) -> anyhow::Result<ExitCode> {
 /// Escape codes on stdout only when a terminal shows them (the Python client's rule).
 fn ansi_stdout() -> bool {
     std::io::stdout().is_terminal()
-        && std::env::var_os("NO_COLOR").is_none()
-        && std::env::var("TERM").map_or(true, |t| t != "dumb")
+        && super::render::ansi_env(&crate::config::process_env, cfg!(windows))
 }
 
 async fn run_resolve(a: ResolveArgs) -> anyhow::Result<ExitCode> {

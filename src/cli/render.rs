@@ -10,6 +10,8 @@ use indicatif::{MultiProgress, ProgressBar, ProgressDrawTarget, ProgressStyle};
 use pirateface::download::{Event, EventSink, Source};
 use pirateface::util::size::human;
 
+use crate::config::{Env, env_text, process_env};
+
 #[derive(Default)]
 pub struct Summary {
     pub by_source: HashMap<Source, usize>,
@@ -24,9 +26,15 @@ pub struct Renderer {
 
 /// ANSI styling only on a terminal that shows it.
 pub fn ansi() -> bool {
-    std::io::stderr().is_terminal()
-        && std::env::var_os("NO_COLOR").is_none()
-        && std::env::var("TERM").map(|t| t != "dumb").unwrap_or(true)
+    std::io::stderr().is_terminal() && ansi_env(&process_env, cfg!(windows))
+}
+
+/// The environment's part of the Python client's rule: no NO_COLOR, no TERM=dumb, and on Windows only
+/// Windows Terminal (it sets WT_SESSION; the classic console prints escapes as text).
+pub fn ansi_env(env: Env, windows: bool) -> bool {
+    env("NO_COLOR").is_none()
+        && env_text(env, "TERM").as_deref() != Some("dumb")
+        && (!windows || env("WT_SESSION").is_some())
 }
 
 pub fn dim(s: &str) -> String {
@@ -158,5 +166,25 @@ impl Renderer {
         if !parts.is_empty() {
             self.note("done", &parts.join(", "));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ansi_env;
+    use crate::config::test_env;
+
+    #[test]
+    fn ansi_follows_the_python_rules() {
+        let on = |env: &[(&str, &str)], windows| ansi_env(&test_env(env), windows);
+        assert!(on(&[("TERM", "xterm")], false));
+        assert!(
+            !on(&[("NO_COLOR", "")], false),
+            "NO_COLOR counts when set at all"
+        );
+        assert!(!on(&[("TERM", "dumb")], false));
+        assert!(!on(&[], true), "classic Windows console");
+        assert!(on(&[("WT_SESSION", "x")], true));
+        assert!(!on(&[("WT_SESSION", "x"), ("NO_COLOR", "1")], true));
     }
 }

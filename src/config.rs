@@ -1,6 +1,8 @@
 //! Runtime settings. `Config::from_env()` reads the same environment variables as the Python client, so
 //! the two can share a machine; library callers can also build a `Config` directly.
 
+use std::ffi::OsString;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -53,27 +55,47 @@ pub struct Config {
     /// Use the in-process BitTorrent engine; when false, only the web seed and Hugging Face serve files
     /// (`PF_NO_SWARM`).
     pub use_swarm: bool,
-    /// Listen port for the swarm, 0 = any (`PF_LISTEN`, "host:port" form accepted).
-    pub listen_port: u16,
+    /// Where the swarm listens for peers, port 0 = any (`PF_LISTEN`; `PF_NO_INCOMING` = loopback only).
+    /// A loopback address also turns the swarm's DHT off: no peer can reach it there.
+    pub listen_addr: SocketAddr,
     /// Quiet output (`PF_QUIET`).
     pub quiet: bool,
-    /// Verbose engine logs (`PF_DEBUG`).
-    pub debug: bool,
+}
+
+/// One environment lookup. Edition 2024 makes `std::env::set_var` unsafe (forbidden in this crate), so
+/// every reader takes one of these and tests pass a map instead of changing the process environment.
+pub(crate) type Env<'a> = &'a dyn Fn(&str) -> Option<OsString>;
+
+/// The real process environment.
+pub(crate) fn process_env(name: &str) -> Option<OsString> {
+    std::env::var_os(name)
+}
+
+/// A variable as UTF-8 text: unset or not UTF-8 is None, as with `std::env::var(..).ok()`.
+pub(crate) fn env_text(env: Env, name: &str) -> Option<String> {
+    env(name)?.into_string().ok()
+}
+
+/// A variable as a path: unset or empty is None. Not limited to UTF-8.
+pub(crate) fn env_path(env: Env, name: &str) -> Option<PathBuf> {
+    env(name).filter(|v| !v.is_empty()).map(PathBuf::from)
 }
 
 /// True when an env var is set to anything but "" or "0" (the Python client's rule).
 pub fn flag(name: &str) -> bool {
-    std::env::var(name)
-        .map(|v| !v.is_empty() && v != "0")
-        .unwrap_or(false)
+    flag_in(&process_env, name)
 }
 
-fn env_nonempty(name: &str) -> Option<String> {
-    std::env::var(name).ok().filter(|v| !v.trim().is_empty())
+pub(crate) fn flag_in(env: Env, name: &str) -> bool {
+    env_text(env, name).is_some_and(|v| !v.is_empty() && v != "0")
 }
 
-fn env_secs(name: &str, default: f64) -> Result<Duration> {
-    match env_nonempty(name) {
+fn env_nonempty(env: Env, name: &str) -> Option<String> {
+    env_text(env, name).filter(|v| !v.trim().is_empty())
+}
+
+fn env_secs(env: Env, name: &str, default: f64) -> Result<Duration> {
+    match env_nonempty(env, name) {
         None => Ok(Duration::from_secs_f64(default)),
         Some(v) => v
             .trim()
@@ -91,27 +113,41 @@ pub fn home() -> PathBuf {
 
 /// `HF_HOME`, else `~/.cache/huggingface`.
 pub fn hf_home() -> PathBuf {
-    env_nonempty("HF_HOME")
+    hf_home_in(&process_env)
+}
+
+fn hf_home_in(env: Env) -> PathBuf {
+    env_nonempty(env, "HF_HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|| home().join(".cache").join("huggingface"))
 }
 
 /// The Hugging Face hub cache, resolved as huggingface_hub does.
 pub fn hf_hub_cache() -> PathBuf {
-    env_nonempty("HF_HUB_CACHE")
-        .or_else(|| env_nonempty("HUGGINGFACE_HUB_CACHE"))
+    hf_hub_cache_in(&process_env)
+}
+
+pub(crate) fn hf_hub_cache_in(env: Env) -> PathBuf {
+    env_nonempty(env, "HF_HUB_CACHE")
+        .or_else(|| env_nonempty(env, "HUGGINGFACE_HUB_CACHE"))
         .map(PathBuf::from)
-        .unwrap_or_else(|| hf_home().join("hub"))
+        .unwrap_or_else(|| hf_home_in(env).join("hub"))
 }
 
 /// The Hugging Face token: env vars first, then the token file `hf auth login` writes.
 pub fn hf_token() -> Option<String> {
-    if let Some(t) = env_nonempty("HF_TOKEN").or_else(|| env_nonempty("HUGGING_FACE_HUB_TOKEN")) {
+    hf_token_in(&process_env)
+}
+
+fn hf_token_in(env: Env) -> Option<String> {
+    if let Some(t) =
+        env_nonempty(env, "HF_TOKEN").or_else(|| env_nonempty(env, "HUGGING_FACE_HUB_TOKEN"))
+    {
         return Some(t.trim().to_owned());
     }
-    let path = env_nonempty("HF_TOKEN_PATH")
+    let path = env_nonempty(env, "HF_TOKEN_PATH")
         .map(PathBuf::from)
-        .unwrap_or_else(|| hf_home().join("token"));
+        .unwrap_or_else(|| hf_home_in(env).join("token"));
     std::fs::read_to_string(path)
         .ok()
         .map(|s| s.trim().to_owned())
@@ -120,21 +156,56 @@ pub fn hf_token() -> Option<String> {
 
 /// Base URL for the trust API behind `pf origin` (`PF_API_BASE`); unset means `PF_API`.
 pub fn trust_api_base() -> Option<String> {
-    env_nonempty("PF_API_BASE").map(|v| v.trim_end_matches('/').to_owned())
+    trust_api_base_in(&process_env)
 }
 
-fn listen_port(value: &str) -> u16 {
-    // PF_LISTEN is libtorrent's "0.0.0.0:0,[::]:0" form; librqbit takes a single port.
-    value
+fn trust_api_base_in(env: Env) -> Option<String> {
+    env_nonempty(env, "PF_API_BASE").map(|v| v.trim_end_matches('/').to_owned())
+}
+
+/// `PF_LISTEN` is libtorrent's comma-separated "ip:port" list; librqbit binds one address. Take the first
+/// entry with a port (else the first entry); an unspecified IP becomes `[::]`, which librqbit binds
+/// dual-stack, so "0.0.0.0:0,[::]:0" still covers both families.
+fn parse_listen(value: &str) -> Result<SocketAddr> {
+    let entries: Vec<SocketAddr> = value
         .split(',')
-        .filter_map(|part| part.rsplit(':').next()?.trim().parse::<u16>().ok())
-        .find(|p| *p != 0)
-        .unwrap_or(0)
+        .filter_map(|part| part.trim().parse().ok())
+        .collect();
+    let chosen = entries
+        .iter()
+        .find(|a| a.port() != 0)
+        .or_else(|| entries.first())
+        .ok_or_else(|| {
+            Error::Invalid(format!(
+                "PF_LISTEN: use ip:port, e.g. 0.0.0.0:6881 or [::]:0 (got {value:?})"
+            ))
+        })?;
+    Ok(if chosen.ip().is_unspecified() {
+        SocketAddr::from((Ipv6Addr::UNSPECIFIED, chosen.port()))
+    } else {
+        *chosen
+    })
+}
+
+/// `PF_LISTEN` wins; else `PF_NO_INCOMING` binds loopback only; else every interface.
+fn listen_addr(listen: Option<&str>, no_incoming: bool) -> Result<SocketAddr> {
+    match listen {
+        Some(v) => parse_listen(v),
+        None if no_incoming => Ok(SocketAddr::from((IpAddr::V4(Ipv4Addr::LOCALHOST), 0))),
+        None => Ok(SocketAddr::from((Ipv6Addr::UNSPECIFIED, 0))),
+    }
 }
 
 impl Config {
     /// Read every setting from the environment. Invalid numeric values are errors, not silent defaults.
     pub fn from_env() -> Result<Self> {
+        Self::from_env_in(&process_env)
+    }
+
+    pub(crate) fn from_env_in(env: Env) -> Result<Self> {
+        let flag = |name| flag_in(env, name);
+        let env_nonempty = |name| env_nonempty(env, name);
+        let env_secs = |name, default| env_secs(env, name, default);
         let cache_dir = env_nonempty("PF_CACHE")
             .map(PathBuf::from)
             .unwrap_or_else(|| home().join(".cache").join("pirateface"));
@@ -158,9 +229,9 @@ impl Config {
                 .unwrap_or_else(|| DEFAULT_HF_ENDPOINT.into())
                 .trim_end_matches('/')
                 .into(),
-            hf_token: hf_token(),
+            hf_token: hf_token_in(env),
             cache_dir,
-            hf_cache: hf_hub_cache(),
+            hf_cache: hf_hub_cache_in(env),
             seeds_dir: env_nonempty("PIRATEFACE_SEEDS")
                 .map(PathBuf::from)
                 .unwrap_or_else(|| home().join("pirateface-seeds")),
@@ -175,12 +246,16 @@ impl Config {
             no_rescue: flag("PF_NO_RESCUE"),
             disabled: flag("PF_DISABLE"),
             use_swarm: !flag("PF_NO_SWARM"),
-            listen_port: env_nonempty("PF_LISTEN")
-                .map(|v| listen_port(&v))
-                .unwrap_or(0),
+            listen_addr: listen_addr(env_nonempty("PF_LISTEN").as_deref(), flag("PF_NO_INCOMING"))?,
             quiet: flag("PF_QUIET"),
-            debug: flag("PF_DEBUG"),
         })
+    }
+
+    /// Whether the in-process swarm runs a DHT. libtorrent runs the DHT on its listen sockets, so a
+    /// loopback listener (`PF_NO_INCOMING`) leaves the Python client without one; librqbit's DHT has a
+    /// socket of its own on every interface, so it is turned off here to match.
+    pub fn swarm_dht(&self) -> bool {
+        !self.no_dht && !self.listen_addr.ip().is_loopback()
     }
 
     /// The host of the Pirate Face API, used to allowlist web seeds.
@@ -202,14 +277,18 @@ impl Config {
     }
 }
 
+/// A fake environment for tests: the named pairs, nothing else.
 #[cfg(test)]
-mod tests {
-    use super::listen_port;
-
-    #[test]
-    fn listen_port_takes_first_nonzero() {
-        assert_eq!(listen_port("0.0.0.0:0,[::]:0"), 0);
-        assert_eq!(listen_port("0.0.0.0:6881,[::]:6881"), 6881);
-        assert_eq!(listen_port("[::]:7000"), 7000);
+pub(crate) fn test_env<'a>(
+    pairs: &'a [(&'a str, &'a str)],
+) -> impl Fn(&str) -> Option<OsString> + 'a {
+    move |name| {
+        pairs
+            .iter()
+            .find(|(k, _)| *k == name)
+            .map(|(_, v)| OsString::from(v))
     }
 }
+
+#[cfg(test)]
+mod tests;

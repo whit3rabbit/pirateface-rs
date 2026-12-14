@@ -97,18 +97,23 @@ async fn run(cli: Cli) -> anyhow::Result<ExitCode> {
     }
 }
 
-/// Entry point shared by the `pf` and `pirateface` binaries.
-pub fn main() -> ExitCode {
-    let cli = Cli::parse();
-    let filter = if pirateface::config::flag("PF_DEBUG") {
+/// PF_LOG (a tracing filter) wins; else PF_DEBUG picks debug logs; else warnings from pf only.
+fn log_filter(env: crate::config::Env) -> tracing_subscriber::EnvFilter {
+    let fallback = if crate::config::flag_in(env, "PF_DEBUG") {
         "info,pirateface=debug"
     } else {
         "off,pirateface=warn"
     };
+    crate::config::env_text(env, "PF_LOG")
+        .and_then(|v| tracing_subscriber::EnvFilter::try_new(v).ok())
+        .unwrap_or_else(|| fallback.into())
+}
+
+/// Entry point shared by the `pf` and `pirateface` binaries.
+pub fn main() -> ExitCode {
+    let cli = Cli::parse();
     let _ = tracing_subscriber::fmt()
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_env("PF_LOG").unwrap_or_else(|_| filter.into()),
-        )
+        .with_env_filter(log_filter(&crate::config::process_env))
         .with_writer(std::io::stderr)
         .try_init();
     let runtime = match tokio::runtime::Builder::new_multi_thread()
@@ -159,4 +164,27 @@ async fn magnet_download(
     _: Option<std::path::PathBuf>,
 ) -> anyhow::Result<ExitCode> {
     anyhow::bail!("this build has no BitTorrent engine (built without the `torrent` feature)")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::log_filter;
+    use crate::config::test_env;
+
+    fn filter(env: &[(&str, &str)]) -> String {
+        log_filter(&test_env(env)).to_string()
+    }
+
+    #[test]
+    fn pf_log_wins_then_pf_debug() {
+        assert!(filter(&[]).contains("pirateface=warn"));
+        assert!(filter(&[("PF_DEBUG", "1")]).contains("pirateface=debug"));
+        let custom = filter(&[("PF_DEBUG", "1"), ("PF_LOG", "librqbit=trace")]);
+        assert!(
+            custom.contains("librqbit=trace") && !custom.contains("pirateface=debug"),
+            "{custom}"
+        );
+        // A filter tracing cannot parse falls back instead of failing.
+        assert!(filter(&[("PF_LOG", "a=b=c")]).contains("pirateface=warn"));
+    }
 }

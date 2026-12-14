@@ -89,7 +89,11 @@ pub fn siblings(blocks: &mut Blocks, picks: &[(String, u64)], plen: u64) -> Resu
 }
 
 pub fn enabled() -> bool {
-    !crate::config::flag("PF_NO_BLOCK_PROOFS")
+    enabled_in(&crate::config::process_env)
+}
+
+fn enabled_in(env: crate::config::Env) -> bool {
+    !crate::config::flag_in(env, "PF_NO_BLOCK_PROOFS")
 }
 
 /// Ask which blocks to prove, upload the answer in parts, and return the fields to add to the
@@ -154,5 +158,18 @@ pub async fn answer(
             eprintln!("    block proofs failed ({e}); submitting without them");
             json!({"blockProofsError": e.to_string()})
         }
+    }
+}
+
+#[cfg(test)]
+mod env_tests {
+    use super::enabled_in;
+    use crate::config::test_env;
+
+    #[test]
+    fn pf_no_block_proofs_turns_them_off() {
+        assert!(enabled_in(&test_env(&[])));
+        assert!(enabled_in(&test_env(&[("PF_NO_BLOCK_PROOFS", "0")])));
+        assert!(!enabled_in(&test_env(&[("PF_NO_BLOCK_PROOFS", "1")])));
     }
 }

@@ -55,7 +55,7 @@ expect clippy fixes with any bump. CI checks it with `cargo +1.100 check --all-f
 
 | Path | What lives there |
 | --- | --- |
-| `src/config.rs` | `Config::from_env()`: every environment variable is read here |
+| `src/config.rs` | `Config::from_env()`: site, HF and swarm settings, plus the `Env` lookup every environment reader takes. Client and account variables are read where they are used; `docs/ENV.md` lists every one |
 | `src/error.rs` | The crate's `Error` enum; the CLI maps variants to exit codes (`cli/ask.rs`) |
 | `src/util/` | Atomic writes, hashing, path safety, shared regexes, size parsing |
 | `src/bencode/`, `src/torrent/` | Bencode, .torrent parsing, magnets, the hybrid v1+v2 builder |
@@ -125,6 +125,10 @@ Don't weaken these without an explicit decision from the maintainer:
       SPILL_SOCKET=$S/none.sock target/debug/pf seed --hf-cache </dev/null
   ```
 
+- Environment variables: `std::env::set_var` is unsafe in edition 2024, so each reader has a form
+  that takes a `config::Env` (the public function passes `config::process_env`), and unit tests pass
+  `config::test_env(&[...])`. End to end, run `CARGO_BIN_EXE_pf` with `env_clear()` as
+  `tests/env_cli.rs` does. A new variable also gets a row in `docs/ENV.md` and a test.
 - Never run a command that POSTs to the live site (submit, restore, upgrade, index --add with a key)
   without the maintainer asking for it. `pf submit --dry-run` sends nothing.
 - When behavior follows the Python client, a test should pin the same result (paths skipped, messages

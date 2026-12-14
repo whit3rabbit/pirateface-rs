@@ -5,6 +5,7 @@ use serde_json::{Value, json};
 use tokio::sync::Mutex;
 
 use super::{KEYED, TrackerTally, is_pirateface};
+use crate::config::{Env, env_text, process_env};
 use crate::error::{Error, Result};
 
 pub struct Transmission {
@@ -15,26 +16,30 @@ pub struct Transmission {
     version: i64,
 }
 
+/// TR_HOST (host:port or a URL; the RPC path is added unless it ends in /rpc) and TR_AUTH (user:pass).
+pub(super) fn env_endpoint(env: Env) -> (String, Option<String>) {
+    let host = env_text(env, "TR_HOST")
+        .filter(|h| !h.is_empty())
+        .unwrap_or_else(|| "localhost:9091".into());
+    let url = if host.starts_with("http") {
+        host
+    } else {
+        format!("http://{host}")
+    };
+    let url = if url.ends_with("/rpc") {
+        url
+    } else {
+        format!("{}/transmission/rpc", url.trim_end_matches('/'))
+    };
+    let auth = env_text(env, "TR_AUTH")
+        .filter(|a| !a.is_empty())
+        .map(|a| format!("Basic {}", data_encoding::BASE64.encode(a.as_bytes())));
+    (url, auth)
+}
+
 impl Transmission {
     pub async fn connect() -> Result<Self> {
-        let host = std::env::var("TR_HOST")
-            .ok()
-            .filter(|h| !h.is_empty())
-            .unwrap_or_else(|| "localhost:9091".into());
-        let url = if host.starts_with("http") {
-            host
-        } else {
-            format!("http://{host}")
-        };
-        let url = if url.ends_with("/rpc") {
-            url
-        } else {
-            format!("{}/transmission/rpc", url.trim_end_matches('/'))
-        };
-        let auth = std::env::var("TR_AUTH")
-            .ok()
-            .filter(|a| !a.is_empty())
-            .map(|a| format!("Basic {}", data_encoding::BASE64.encode(a.as_bytes())));
+        let (url, auth) = env_endpoint(&process_env);
         Self::connect_to(url, auth).await
     }
 

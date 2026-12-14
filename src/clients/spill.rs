@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 use super::{Entry, KEYED, Named, Recheck, TrackerTally, is_pirateface};
+use crate::config::{Env, env_path, process_env};
 use crate::error::{Error, Result};
 
 const MAX_RESPONSE: usize = 64 << 20;
@@ -17,19 +18,24 @@ pub struct Spill {
 }
 
 fn default_socket() -> PathBuf {
-    if let Some(p) = std::env::var_os("SPILL_SOCKET").filter(|p| !p.is_empty()) {
-        let p = PathBuf::from(p);
+    default_socket_in(&process_env, cfg!(target_os = "macos"))
+}
+
+/// SPILL_SOCKET, else where spill puts it: macOS's Application Support, else XDG_RUNTIME_DIR, else
+/// ~/.local/state.
+pub(super) fn default_socket_in(env: Env, macos: bool) -> PathBuf {
+    if let Some(p) = env_path(env, "SPILL_SOCKET") {
         return match (p.strip_prefix("~"), dirs::home_dir()) {
             (Ok(rest), Some(home)) => home.join(rest),
             _ => p,
         };
     }
     let home = dirs::home_dir().unwrap_or_default();
-    if cfg!(target_os = "macos") {
+    if macos {
         return home.join("Library/Application Support/spill/spill.sock");
     }
-    match std::env::var_os("XDG_RUNTIME_DIR").filter(|p| !p.is_empty()) {
-        Some(run) => PathBuf::from(run).join("spill.sock"),
+    match env_path(env, "XDG_RUNTIME_DIR") {
+        Some(run) => run.join("spill.sock"),
         None => home.join(".local/state/spill/spill.sock"),
     }
 }

@@ -88,6 +88,11 @@ Parity target: upstream `pirateface_cli` at commit `3470e25` (2026-12-14).
 - `pf keep` talks to the DHT over IPv4 only, prints the published time in UTC, and with `PF_NO_DHT`
   answers at once instead of timing out.
 - `pf dedupe` runs on Linux and macOS only, and its default cache also honours `HF_HOME`.
+- `PF_LISTEN` binds one address (the first entry with a port), not every entry. librqbit's DHT has its
+  own socket, so a loopback listen address (`PF_NO_INCOMING`) turns the swarm's DHT off.
+- The Hugging Face token also comes from `HUGGING_FACE_HUB_TOKEN` or the `hf auth login` token file, for
+  every request to the Hub (`pf work` included), not only from `HF_TOKEN`.
+- No one-time star hint, so `PF_NO_STAR_HINT` has nothing to turn off.
 - Paths a site job or torrent supplies are checked before use (`pf work`, `pf keep`), and malformed
   site answers end in an `error:` line instead of a traceback.
 - Commit ids from Hugging Face or the site must be 40 hex characters, and `pf work` job repo ids must be
@@ -105,14 +110,16 @@ Parity target: upstream `pirateface_cli` at commit `3470e25` (2026-12-14).
 | Variable | Meaning |
 | --- | --- |
 | `PF_API` | Site base URL (default `https://pirateface.co`) |
+| `PF_API_BASE` | Trust lookup base for `pf origin` (default `PF_API`) |
 | `PF_CACHE` | pf's own cache: swarm data, .torrent files, index |
 | `HF_HUB_CACHE`, `HF_HOME` | Hugging Face cache location |
 | `HF_ENDPOINT`, `HF_TOKEN` | Hugging Face endpoint and token (sent only to that host) |
 | `PF_HF_FIRST` | Hugging Face before the swarm |
 | `PF_DISABLE` | Skip Pirate Face entirely |
 | `PF_NO_SWARM` | No in-process BitTorrent; web seed and Hugging Face only |
-| `PF_NO_UPLOAD`, `PF_MAX_UPLOAD_RATE`, `PF_MAX_DOWNLOAD_RATE` | Swarm sharing and rate caps (MB/s) |
-| `PF_NO_DHT`, `PF_LISTEN` | DHT off; listen address (`0.0.0.0:0,[::]:0` form) |
+| `PF_NO_UPLOAD`, `PF_MAX_UPLOAD_RATE` | Share nothing; upload cap (MB/s) |
+| `PF_NO_DHT` | No DHT: trackers and web seeds only |
+| `PF_LISTEN`, `PF_NO_INCOMING` | Listen address (`0.0.0.0:0,[::]:0` form); loopback only |
 | `PF_METADATA_TIMEOUT`, `PF_STALL_TIMEOUT`, `PF_ONLY_STALL_TIMEOUT` | Seconds |
 | `PF_NO_RESCUE` | Do not ask the site to add an unlisted repo |
 | `PIRATEFACE_KEY` | Account key (`pfct_...`); else the saved key file, else a hidden prompt |
@@ -124,6 +131,9 @@ Parity target: upstream `pirateface_cli` at commit `3470e25` (2026-12-14).
 | `PF_HASHING_THREADS` | Files hashed at once while building a torrent (1 to 256) |
 | `PF_NO_BLOCK_PROOFS` | Submit without block proofs |
 | `PF_DEBUG`, `PF_LOG` | Logging (`PF_LOG` takes a tracing filter) |
+| `PF_QUIET` | No progress output |
+
+Every variable, with defaults and how each compares to the Python client: [docs/ENV.md](docs/ENV.md).
 
 ## Library
 
