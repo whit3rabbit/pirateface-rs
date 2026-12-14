@@ -19,7 +19,8 @@ pub struct Args {
     #[arg(long)]
     pub once: bool,
     /// Stream and hash up to N files concurrently within one lease (1 to 256, default 1). Parallel
-    /// jobs checkpoint at file boundaries and share --max-download-rate.
+    /// jobs checkpoint at file boundaries and share --max-download-rate and the --connections
+    /// lookahead. Peak memory is about (2 x N + connections) x 32 MiB.
     #[arg(long, value_name = "N", default_value_t = 1, value_parser = clap::value_parser!(u16).range(1..=256))]
     pub hashing_threads: u16,
     /// Discard this worker's saved piece and file hashes; the lease is kept.
@@ -37,7 +38,8 @@ pub struct Args {
     /// Per-process Hugging Face download rate in decimal MB/s (default: unlimited).
     #[arg(long, value_name = "MB/s", value_parser = download_rate)]
     pub max_download_rate: Option<f64>,
-    /// HTTP connections that fetch each file from Hugging Face at once, 1 to 8.
+    /// HTTP connections that fetch a file from Hugging Face at once, 1 to 8. With more than one
+    /// hashing thread, every file gets one and the rest are shared.
     #[arg(long, value_name = "N", default_value_t = 4, value_parser = clap::value_parser!(u8).range(1..=MAX_CONNECTIONS as i64))]
     pub connections: u8,
     /// Skip the prompt; only on the user's explicit OK.

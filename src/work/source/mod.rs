@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use serde_json::Value;
 use tokio::runtime::Handle;
-use tokio::sync::oneshot;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, oneshot};
 use tokio_util::sync::CancellationToken;
 
 use fetch::Fetcher;
@@ -89,9 +89,22 @@ pub struct StreamCtx {
     pub rate: Option<Arc<RateLimiter>>,
     pub connections: usize,
     pub cancel: CancellationToken,
+    /// Lookahead spans shared by every stream of a build. Each stream also always has one span of its
+    /// own in flight, so peak memory is about (2 x streams + this) x SPAN, whatever --connections and
+    /// --hashing-threads multiply to.
+    pub spans: Arc<Semaphore>,
 }
 
-type Span = oneshot::Receiver<WorkResult<Vec<u8>>>;
+impl StreamCtx {
+    /// The shared lookahead for `connections` per stream: one span is each stream's own, so a single
+    /// stream gets exactly `connections` in flight, as before.
+    pub fn lookahead(connections: usize) -> Arc<Semaphore> {
+        Arc::new(Semaphore::new(connections.saturating_sub(1)))
+    }
+}
+
+/// A span's bytes, and the lookahead permit that pays for them (None for the stream's own span).
+type Span = oneshot::Receiver<(WorkResult<Vec<u8>>, Option<OwnedSemaphorePermit>)>;
 
 /// One file. Reads fill the caller's buffer until the end, hash what they return, and record the
 /// digest and size once a read returns nothing.
@@ -101,7 +114,11 @@ pub struct Stream {
     next: u64,
     length: u64,
     ahead: VecDeque<Span>,
+    connections: usize,
+    spans: Arc<Semaphore>,
     chunk: Vec<u8>,
+    /// The permit for `chunk`, released once it is read.
+    held: Option<OwnedSemaphorePermit>,
     at: usize,
     sha: Arc<Mutex<ResumableSha256>>,
     size: u64,
@@ -137,7 +154,10 @@ impl Stream {
             next: offset,
             length,
             ahead: VecDeque::new(),
+            connections: ctx.connections.max(1),
+            spans: ctx.spans.clone(),
             chunk: Vec::new(),
+            held: None,
             at: 0,
             sha: Arc::new(Mutex::new(sha)),
             size: offset,
@@ -146,35 +166,54 @@ impl Stream {
             error: None,
             on_read: ctx.on_read.clone(),
         };
-        for _ in 0..ctx.connections.max(1) {
-            stream.submit();
-        }
+        stream.top_up();
         Ok(stream)
     }
 
-    fn submit(&mut self) {
+    /// Start one more span. Beyond the stream's own one it needs a lookahead permit, taken without
+    /// waiting: a reader that waited for one could hold up every other stream's reader.
+    fn submit(&mut self) -> bool {
         if self.next >= self.length {
-            return;
+            return false;
         }
+        let permit = if self.ahead.is_empty() {
+            None // the stream's own span: it never waits on the others
+        } else {
+            match self.spans.clone().try_acquire_owned() {
+                Ok(p) => Some(p),
+                Err(_) => return false,
+            }
+        };
         let (start, end) = (self.next, (self.next + SPAN).min(self.length) - 1);
         self.next = end + 1;
         let (tx, rx) = oneshot::channel();
         let f = self.fetcher.clone();
         self.handle.spawn(async move {
-            let _ = tx.send(f.fetch(start, end).await);
+            let _ = tx.send((f.fetch(start, end).await, permit));
         });
         self.ahead.push_back(rx);
+        true
+    }
+
+    /// Up to `connections` spans in flight, as far as the shared lookahead allows.
+    fn top_up(&mut self) {
+        while self.ahead.len() < self.connections && self.submit() {}
     }
 
     /// The next span in file order, or None at the end of the file.
     fn next_chunk(&mut self) -> WorkResult<Option<Vec<u8>>> {
+        // The spent chunk is read: free its memory and permit before waiting on the next.
+        (self.chunk, self.at, self.held) = (Vec::new(), 0, None);
         let Some(rx) = self.ahead.pop_front() else {
             return Ok(None);
         };
-        self.submit();
+        self.top_up();
         match rx.blocking_recv() {
-            Ok(Ok(data)) => Ok(Some(data)),
-            Ok(Err(e)) => Err(e),
+            Ok((Ok(data), permit)) => {
+                self.held = permit;
+                Ok(Some(data))
+            }
+            Ok((Err(e), _)) => Err(e),
             Err(_) => Err(WorkError::Stopped),
         }
     }
@@ -218,9 +257,8 @@ impl Stream {
             .inspect_err(|e| self.error = Some(e.clone()))?;
         if n > 0 {
             self.size += n as u64;
-            if let Ok(mut sha) = self.sha.lock() {
-                sha.update(&buf[..n]);
-            }
+            // A poisoned hash has lost bytes: never report a digest from it.
+            self.sha.lock().map_err(|_| poisoned())?.update(&buf[..n]);
             (self.on_read)(n as u64)?;
         } else if self.finished.is_none() {
             if let Some(e) = self.expected.filter(|e| self.size < *e) {
@@ -229,11 +267,15 @@ impl Stream {
                     self.fetcher.path, self.size
                 )));
             }
-            let digest = self.sha.lock().map(|s| s.hexdigest()).unwrap_or_default();
+            let digest = self.sha.lock().map_err(|_| poisoned())?.hexdigest();
             self.finished = Some((digest, self.size));
         }
         Ok(n)
     }
+}
+
+fn poisoned() -> WorkError {
+    WorkError::Local("hash state poisoned".into())
 }
 
 impl Read for Stream {
@@ -248,3 +290,6 @@ impl Drop for Stream {
         self.fetcher.cancel.cancel();
     }
 }
+
+#[cfg(test)]
+mod tests;

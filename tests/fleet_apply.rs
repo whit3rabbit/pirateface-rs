@@ -19,6 +19,8 @@ struct Fake {
     /// Repos whose fetch stalls after the first file (the second is left partly written).
     stall: Vec<String>,
     released: Mutex<Vec<String>>,
+    /// `release` fails: the session may still be serving the torrent.
+    stuck: bool,
 }
 
 fn place(dir: &Path, name: &str, path: &str, len: usize) {
@@ -62,8 +64,14 @@ impl Engine for Fake {
         })
     }
 
-    async fn release(&self, infohash: &str) {
+    async fn release(&self, infohash: &str) -> pirateface::Result<()> {
+        if self.stuck {
+            return Err(pirateface::Error::Unavailable(
+                "swarm: delete failed".into(),
+            ));
+        }
         self.released.lock().unwrap().push(infohash.into());
+        Ok(())
     }
 
     async fn seed_held(&self, _held: &[HeldFile]) -> Vec<String> {
@@ -80,6 +88,7 @@ fn fake(dir: &Path, stall: &[&str]) -> Fake {
         dir: dir.to_path_buf(),
         stall: stall.iter().map(|s| s.to_string()).collect(),
         released: Mutex::new(Vec::new()),
+        stuck: false,
     }
 }
 
@@ -193,6 +202,33 @@ async fn evicts_named_files_inside_only_to_make_room() {
     assert_eq!(*engine.released.lock().unwrap(), vec!["h0".to_string()]);
     let paths: Vec<_> = saved(dir.path()).into_iter().map(|e| e.path).collect();
     assert_eq!(paths, vec!["k", "n"]);
+}
+
+/// A torrent the engine could not take out of the session keeps its file: deleting it would leave the
+/// session serving a file that is gone.
+#[tokio::test]
+async fn a_failed_release_keeps_the_file_and_its_entry() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut engine = fake(dir.path(), &[]);
+    let (sink, _lines) = capture();
+    let mut held = Store::new(dir.path());
+    let old = plan(
+        vec![model("o/old", "h0", vec![file("k", 40), file("e", 40)])],
+        &[],
+    );
+    apply_once(&engine, 100, &old, &mut held, &sink)
+        .await
+        .unwrap();
+    engine.stuck = true;
+    let next = plan(vec![model("o/new", "h1", vec![file("n", 50)])], &["h0/e"]);
+    assert!(
+        apply_once(&engine, 100, &next, &mut held, &sink)
+            .await
+            .is_err()
+    );
+    assert!(dir.path().join("t-o-old/e").exists());
+    let paths: Vec<_> = held.entries.iter().map(|e| e.path.as_str()).collect();
+    assert_eq!(paths, ["k", "e"]);
 }
 
 #[tokio::test]

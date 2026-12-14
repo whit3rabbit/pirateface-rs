@@ -107,8 +107,9 @@ impl LiveEngine {
                 // pieces across plan rotations. Whole files stay selected, so they keep seeding.
                 let mut still = keep;
                 still.extend(placed.iter().map(|(_, tf)| tf.index));
+                // Best effort: this cycle already failed, and seed() retries what is held.
                 let unwanted = if still.is_empty() {
-                    self.drop_torrent(&model.infohash).await;
+                    let _ = self.drop_torrent(&model.infohash).await;
                     Ok(())
                 } else {
                     match self.swarm().await {
@@ -121,7 +122,7 @@ impl LiveEngine {
                     }
                 };
                 if unwanted.is_err() {
-                    self.drop_torrent(&model.infohash).await;
+                    let _ = self.drop_torrent(&model.infohash).await;
                 }
                 Err(FetchError {
                     message: format!(

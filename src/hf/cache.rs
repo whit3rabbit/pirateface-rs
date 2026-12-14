@@ -27,6 +27,29 @@ impl RepoCache {
         self.dir.join("blobs").join(etag)
     }
 
+    /// `<hub>/.locks/models--a--b/<etag>.lock`: the file huggingface_hub locks while it writes a blob, so
+    /// pf, another pf and huggingface_hub never share one `.incomplete` file.
+    pub fn blob_lock_path(&self, etag: &str) -> PathBuf {
+        let hub = self.dir.parent().unwrap_or(Path::new("."));
+        let folder = self.dir.file_name().unwrap_or_default();
+        hub.join(".locks").join(folder).join(format!("{etag}.lock"))
+    }
+
+    /// Open (creating) the blob's lock file; the caller takes the lock.
+    pub fn open_blob_lock(&self, etag: &str) -> Result<fs::File> {
+        let path = self.blob_lock_path(etag);
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).at(parent)?;
+        }
+        fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(&path)
+            .at(&path)
+    }
+
     pub fn snapshot_dir(&self, commit: &str) -> PathBuf {
         self.dir.join("snapshots").join(commit)
     }
@@ -135,6 +158,30 @@ impl Placement {
             }
         };
         ok.then_some(final_path)
+    }
+
+    /// Link `path` to a blob another path (or another tool) already placed: same content, same etag.
+    /// A blob is only ever renamed into place after it was verified, so its size is the check here,
+    /// as in `existing`.
+    pub fn reuse_blob(
+        &self,
+        commit: &str,
+        path: &str,
+        etag: &str,
+        size: Option<u64>,
+    ) -> Result<Option<PathBuf>> {
+        let Placement::Cache(c) = self else {
+            return Ok(None);
+        };
+        if !COMMIT_ANY.is_match(commit) {
+            return Err(Error::Unsafe(format!("{commit:?} is not a commit id")));
+        }
+        let blob_ok = fs::metadata(c.blob(etag))
+            .is_ok_and(|m| m.is_file() && size.is_none_or(|s| m.len() == s));
+        if !blob_ok {
+            return Ok(None);
+        }
+        c.link(commit, path, etag).map(Some)
     }
 
     /// Where an in-progress download of this file is written (resumable across runs).

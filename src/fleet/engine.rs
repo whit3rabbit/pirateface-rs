@@ -64,8 +64,9 @@ pub trait Engine {
         files: &[PlanFile],
         held: &[HeldFile],
     ) -> impl Future<Output = Result<Fetched, FetchError>>;
-    /// Stop seeding the torrent the plan names by `infohash`; its files stay where they are.
-    fn release(&self, infohash: &str) -> impl Future<Output = ()>;
+    /// Stop seeding the torrent the plan names by `infohash`; its files stay where they are. An error
+    /// means the session may still serve them, so the caller must not delete any.
+    fn release(&self, infohash: &str) -> impl Future<Output = Result<()>>;
     /// Seed every held torrent that is not in the session yet (after a restart or an eviction).
     /// Returns one message per torrent that could not be started.
     fn seed_held(&self, held: &[HeldFile]) -> impl Future<Output = Vec<String>>;
@@ -272,22 +273,27 @@ impl LiveEngine {
         Ok(handle)
     }
 
-    /// Drop a torrent from the session, keeping its files. A torrent another plan infohash still
-    /// names (a v1 and its v2 alias) stays.
-    pub(super) async fn drop_torrent(&self, infohash: &str) {
-        let Some(gone) = self.open.lock().ok().and_then(|mut o| {
-            let gone = o.remove(infohash)?;
-            let shared = o.values().any(|x| Arc::ptr_eq(&x.handle, &gone.handle));
-            (!shared).then_some(gone)
-        }) else {
-            return;
+    /// Drop a torrent from the session, keeping its files. Every plan infohash that names it (a v1 and
+    /// its v2 alias) leaves with it: kept for the alias, it would go on serving a file being evicted.
+    /// `seed` adds back what is still held at the end of the cycle.
+    pub(super) async fn drop_torrent(&self, infohash: &str) -> Result<()> {
+        let gone = {
+            let mut o = self
+                .open
+                .lock()
+                .map_err(|_| Error::Other("the session state is poisoned".into()))?;
+            let Some(gone) = o.remove(infohash) else {
+                return Ok(());
+            };
+            o.retain(|_, x| !Arc::ptr_eq(&x.handle, &gone.handle));
+            gone
         };
-        if let Ok(swarm) = self.swarm().await {
-            let _ = swarm
-                .session()
-                .delete(TorrentIdOrHash::Id(gone.handle.id()), false)
-                .await;
-        }
+        self.swarm()
+            .await?
+            .session()
+            .delete(TorrentIdOrHash::Id(gone.handle.id()), false)
+            .await
+            .map_err(engine)
     }
 
     /// File indices in `meta` of the complete held files of one torrent.
@@ -313,8 +319,8 @@ impl Engine for LiveEngine {
         self.fetch_files(model, files, held).await
     }
 
-    async fn release(&self, infohash: &str) {
-        self.drop_torrent(infohash).await;
+    async fn release(&self, infohash: &str) -> Result<()> {
+        self.drop_torrent(infohash).await
     }
 
     async fn seed_held(&self, held: &[HeldFile]) -> Vec<String> {

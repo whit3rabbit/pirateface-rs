@@ -173,6 +173,7 @@ pub async fn build(ctx: &Ctx, job: &Job, args: BuildArgs) -> WorkResult<Built> {
             rate,
             connections,
             cancel,
+            spans: StreamCtx::lookahead(connections),
         },
         job: job.clone(),
         lane: ctx.lane.clone(),

@@ -105,49 +105,58 @@ impl Swarm {
         cancel: &CancellationToken,
     ) -> Result<PathBuf> {
         let v1 = ctx.meta.info_hash_v1.clone();
-        let handle = {
-            let mut open = self.open.lock().await;
-            match open.get_mut(&v1) {
-                Some(o) => {
-                    // librqbit refuses a new file selection while the torrent is still initializing.
-                    o.handle.wait_until_initialized().await.map_err(engine)?;
-                    o.wanted.insert(file.index);
-                    self.session
-                        .update_only_files(&o.handle, &o.wanted)
-                        .await
-                        .map_err(engine)?;
-                    o.handle.clone()
+        let mut open = self.open.lock().await;
+        let handle = match open.get(&v1).map(|o| o.handle.clone()) {
+            Some(handle) => {
+                // librqbit refuses a new file selection while the torrent is still initializing, which
+                // can take minutes (it re-checks data on disk). Wait without the lock, so other
+                // torrents' files go on, and stop on cancel.
+                drop(open);
+                tokio::select! {
+                    r = handle.wait_until_initialized() => r.map_err(engine)?,
+                    _ = cancel.cancelled() => return Err(Error::Cancelled),
                 }
-                None => {
-                    let mut trackers: Vec<String> = ctx.magnet.trackers.clone();
-                    trackers.extend(TRACKERS.iter().map(|t| t.to_string()));
-                    trackers.dedup();
-                    let opts = AddTorrentOptions {
-                        only_files: Some(vec![file.index]),
-                        overwrite: true,
-                        output_folder: Some(self.folder(&v1).to_string_lossy().into_owned()),
-                        trackers: Some(trackers),
-                        ..AddTorrentOptions::default()
-                    };
-                    let bytes = ctx.meta.info_only_torrent();
-                    let resp = self
-                        .session
-                        .add_torrent(AddTorrent::from_bytes(bytes), Some(opts))
-                        .await
-                        .map_err(engine)?;
-                    let handle = resp
-                        .into_handle()
-                        .ok_or_else(|| engine("the engine did not start the torrent"))?;
-                    let wanted = HashSet::from([file.index]);
-                    open.insert(
-                        v1.clone(),
-                        Open {
-                            handle: handle.clone(),
-                            wanted,
-                        },
-                    );
-                    handle
-                }
+                let mut open = self.open.lock().await;
+                let o = open
+                    .get_mut(&v1)
+                    .ok_or_else(|| engine("the torrent left the session"))?;
+                o.wanted.insert(file.index);
+                self.session
+                    .update_only_files(&o.handle, &o.wanted)
+                    .await
+                    .map_err(engine)?;
+                handle
+            }
+            None => {
+                let mut trackers: Vec<String> = ctx.magnet.trackers.clone();
+                trackers.extend(TRACKERS.iter().map(|t| t.to_string()));
+                trackers.dedup();
+                let opts = AddTorrentOptions {
+                    only_files: Some(vec![file.index]),
+                    overwrite: true,
+                    output_folder: Some(self.folder(&v1).to_string_lossy().into_owned()),
+                    trackers: Some(trackers),
+                    ..AddTorrentOptions::default()
+                };
+                let bytes = ctx.meta.info_only_torrent();
+                let resp = self
+                    .session
+                    .add_torrent(AddTorrent::from_bytes(bytes), Some(opts))
+                    .await
+                    .map_err(engine)?;
+                let handle = resp
+                    .into_handle()
+                    .ok_or_else(|| engine("the engine did not start the torrent"))?;
+                let wanted = HashSet::from([file.index]);
+                open.insert(
+                    v1.clone(),
+                    Open {
+                        handle: handle.clone(),
+                        wanted,
+                    },
+                );
+                drop(open);
+                handle
             }
         };
         wait::file_complete(&handle, file, stall, progress, cancel).await?;

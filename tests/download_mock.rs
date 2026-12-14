@@ -252,3 +252,57 @@ async fn library_callers_get_repo_ids_checked() {
         );
     }
 }
+
+/// Two paths with the same content share one blob. Downloaded at once they must not share one
+/// `.incomplete` file: one fetch, then the other finds the blob already placed.
+#[tokio::test]
+async fn same_blob_twice_is_fetched_once() {
+    let hf = MockServer::start().await;
+    let digest = sha(BODY);
+    let sibling = |p: &str| serde_json::json!({"rfilename": p, "size": BODY.len(), "lfs": {"sha256": digest, "size": BODY.len()}});
+    Mock::given(path_regex(r"^/api/models/org/model/revision/main$"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "sha": COMMIT,
+            "siblings": [sibling("a/w.bin"), sibling("b/w.bin")]
+        })))
+        .mount(&hf)
+        .await;
+    Mock::given(method("GET"))
+        .and(path_regex(format!(
+            r"^/org/model/resolve/{COMMIT}/[ab]/w\.bin$"
+        )))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_bytes(BODY.to_vec())
+                .set_delay(std::time::Duration::from_millis(300)),
+        )
+        .expect(1)
+        .mount(&hf)
+        .await;
+    let site = site_not_listed().await;
+    let dir = tempfile::tempdir().unwrap();
+    let dl = Downloader::new(common::config(&site.uri(), &hf.uri(), dir.path())).unwrap();
+    let out = dl
+        .download(&Request {
+            repo: "org/model".into(),
+            concurrency: 2,
+            ..Request::default()
+        })
+        .await
+        .unwrap();
+    assert_eq!(out.files.len(), 2);
+    for f in &out.files {
+        assert_eq!(std::fs::read(&f.local).unwrap(), BODY, "{}", f.path);
+    }
+    let blobs = dir.path().join("hub/models--org--model/blobs");
+    let names: Vec<_> = std::fs::read_dir(&blobs)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect();
+    assert_eq!(
+        names,
+        vec![digest.clone()],
+        "only the verified blob is left"
+    );
+    hf.verify().await;
+}

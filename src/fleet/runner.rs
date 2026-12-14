@@ -126,17 +126,23 @@ pub async fn apply_once<E: Engine>(
 
 /// Delete one held file the plan named for eviction: only files this command placed, only inside the
 /// Smart Seeding directory. The torrent leaves the session first, so the engine never serves a file
-/// that is gone; its other held files are seeded again at the end of the cycle.
+/// that is gone; its other held files are seeded again at the end of the cycle. A torrent that could
+/// not leave keeps the file and its entry.
 async fn evict<E: Engine>(
     engine: &E,
     entry: &HeldFile,
     held: &mut Store,
     sink: &Sink,
 ) -> Result<()> {
+    engine.release(&entry.infohash).await.map_err(|e| {
+        Error::Other(format!(
+            "could not stop seeding {} before evicting {} ({e})",
+            entry.repo_id, entry.path
+        ))
+    })?;
     if let Some(i) = held.entries.iter().position(|e| e == entry) {
         held.entries.remove(i);
     }
-    engine.release(&entry.infohash).await;
     if store::remove(&held.fleet_dir, entry)? {
         out(
             sink,

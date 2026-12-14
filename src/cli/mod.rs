@@ -126,7 +126,7 @@ pub fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    runtime.block_on(async {
+    let code = runtime.block_on(async {
         tokio::select! {
             result = run(cli) => match result {
                 Ok(code) => code,
@@ -141,8 +141,16 @@ pub fn main() -> ExitCode {
                 ExitCode::from(130)
             }
         }
-    })
+    });
+    // Dropping the runtime waits for every started spawn_blocking task, and a Ctrl-C leaves hashing
+    // (seed, submit, origin, ...) running with nothing to stop it. Writes are atomic, so the process
+    // may end with that work unfinished.
+    runtime.shutdown_timeout(SHUTDOWN_GRACE);
+    code
 }
+
+/// How long `pf` waits for blocking work after the command ends or is stopped.
+const SHUTDOWN_GRACE: std::time::Duration = std::time::Duration::from_secs(2);
 
 #[cfg(feature = "torrent")]
 async fn magnet_download(

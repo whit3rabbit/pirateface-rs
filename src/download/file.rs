@@ -8,10 +8,13 @@ use super::events::{Event, Source};
 use super::plan::{Plan, PlannedFile};
 use super::{Downloader, FileOutcome};
 use crate::error::{Error, Result};
-use crate::hf::Placement;
 use crate::hf::fetch::fetch_to;
+use crate::hf::{Placement, RepoCache};
 use crate::torrent::{TorrentFile, TorrentMeta};
 use crate::util::hash::{Fingerprint, verify_file};
+
+/// How often a download waiting on another writer of the same blob checks again.
+const LOCK_POLL: Duration = Duration::from_millis(200);
 
 impl Downloader {
     fn order(
@@ -42,6 +45,55 @@ impl Downloader {
         order
     }
 
+    /// The file as already placed for this commit (or its blob, under another path), as a cache hit.
+    fn cached(
+        &self,
+        plan: &Plan,
+        place: &Placement,
+        f: &PlannedFile,
+        etag: &str,
+    ) -> Result<Option<FileOutcome>> {
+        let local = match place.existing(&plan.commit, &f.path, etag, f.size) {
+            Some(l) => l,
+            None => match place.reuse_blob(&plan.commit, &f.path, etag, f.size)? {
+                Some(l) => l,
+                None => return Ok(None),
+            },
+        };
+        let size = std::fs::metadata(&local).map(|m| m.len()).unwrap_or(0);
+        (self.events)(Event::FileDone {
+            path: f.path.clone(),
+            source: Source::Cached,
+            size,
+        });
+        Ok(Some(FileOutcome {
+            path: f.path.clone(),
+            local,
+            source: Source::Cached,
+            size,
+        }))
+    }
+
+    /// The blob's lock, polled so a cancel is seen while another task or process holds it. Two
+    /// paths with the same content share one blob and one `.incomplete` file.
+    async fn lock_blob(&self, cache: &RepoCache, etag: &str) -> Result<std::fs::File> {
+        use fs4::{FileExt, TryLockError};
+        let file = cache.open_blob_lock(etag)?;
+        loop {
+            match FileExt::try_lock(&file) {
+                Ok(()) => return Ok(file),
+                Err(TryLockError::WouldBlock) => {}
+                Err(TryLockError::Error(e)) => {
+                    return Err(Error::io(cache.blob_lock_path(etag), e));
+                }
+            }
+            tokio::select! {
+                _ = tokio::time::sleep(LOCK_POLL) => {}
+                _ = self.cancel.cancelled() => return Err(Error::Cancelled),
+            }
+        }
+    }
+
     pub(crate) async fn fetch_file(
         &self,
         plan: &Plan,
@@ -50,19 +102,17 @@ impl Downloader {
         f: PlannedFile,
     ) -> Result<FileOutcome> {
         let etag = f.etag(&plan.commit);
-        if let Some(local) = place.existing(&plan.commit, &f.path, &etag, f.size) {
-            let size = std::fs::metadata(&local).map(|m| m.len()).unwrap_or(0);
-            (self.events)(Event::FileDone {
-                path: f.path.clone(),
-                source: Source::Cached,
-                size,
-            });
-            return Ok(FileOutcome {
-                path: f.path,
-                local,
-                source: Source::Cached,
-                size,
-            });
+        if let Some(done) = self.cached(plan, place, &f, &etag)? {
+            return Ok(done);
+        }
+        // Held until this function returns: fetch, verify and commit happen under it.
+        let _blob_lock = match place {
+            Placement::Cache(c) => Some(self.lock_blob(c, &etag).await?),
+            Placement::Local(_) => None,
+        };
+        // Whoever held the lock before may have placed this blob already.
+        if let Some(done) = self.cached(plan, place, &f, &etag)? {
+            return Ok(done);
         }
         let tf = ctx.and_then(|c| c.file_for(&f, &plan.commit));
         let order = self.order(plan, &f, ctx, tf);
