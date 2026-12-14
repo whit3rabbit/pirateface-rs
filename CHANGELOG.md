@@ -4,7 +4,7 @@ All notable changes to `pirateface-rs`. The format follows [Keep a Changelog](ht
 and the crate uses [Semantic Versioning](https://semver.org/). The version tracks the minimum client
 version the Pirate Face site accepts (`/api/cli`).
 
-## [0.2.0] - unreleased
+## [0.2.0] - 2026-12-14
 
 First version for crates.io. Package `pirateface-rs`; the library is imported as `pirateface`; the
 binaries are `pf` and `pirateface`.
