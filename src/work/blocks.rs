@@ -24,7 +24,8 @@ pub struct BlockSidecar {
 impl BlockSidecar {
     pub fn open(path: &Path) -> std::io::Result<Self> {
         let mut opts = std::fs::OpenOptions::new();
-        opts.read(true).append(true).create(true);
+        // Not `append`: Windows refuses to truncate (`keep`) an append-only handle.
+        opts.read(true).write(true).create(true).truncate(false);
         #[cfg(unix)]
         std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
         Ok(BlockSidecar {
@@ -132,6 +133,8 @@ impl Write for BlockSidecar {
 
     fn flush(&mut self) -> std::io::Result<()> {
         if !self.pending.is_empty() {
+            // Reads move the cursor, so go back to the end.
+            self.file.seek(SeekFrom::End(0))?;
             self.file.write_all(&self.pending)?;
             self.pending.clear();
         }
@@ -179,5 +182,9 @@ mod tests {
         s.write_all(&[1; 32]).expect("write");
         let b = s.to_blocks().expect("blocks");
         assert_eq!(b.files, vec![("a".into(), 0, 2), ("big".into(), 2, 33)]);
+        // The write after a read landed at the end, not at the read position.
+        let saved = std::fs::read(&path).expect("read");
+        assert_eq!(saved.len(), 35 * 32);
+        assert_eq!(saved[34 * 32..], [1; 32]);
     }
 }
