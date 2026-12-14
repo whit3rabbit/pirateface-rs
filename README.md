@@ -90,6 +90,12 @@ Parity target: upstream `pirateface_cli` at commit `3470e25` (2026-12-14).
 - `pf dedupe` runs on Linux and macOS only, and its default cache also honours `HF_HOME`.
 - Paths a site job or torrent supplies are checked before use (`pf work`, `pf keep`), and malformed
   site answers end in an `error:` line instead of a traceback.
+- Commit ids from Hugging Face or the site must be 40 hex characters, and `pf work` job repo ids must be
+  valid `owner/name` ids, before either is used in a path or URL.
+- File names with control characters are refused on every platform (Python refuses them on Windows only),
+  and remote error text is printed with control characters escaped.
+- `pf seed`/`pf submit` also skip SSH keys of every type, `.p12`/`.pfx`, `credentials.json` and `token`.
+- `pf origin --index` skips lines over 4 MiB.
 - Error text that comes from a library (JSON parsing, connection failures) is worded differently.
 - Python's `huggingface_hub` hook, which reroutes `hf download` through the swarm, has no equivalent:
   Rust callers use the library API below.

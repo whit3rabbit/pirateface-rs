@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use super::{SiteAnswer, SiteClient};
 use crate::error::{Error, Result};
 use crate::torrent::TorrentMeta;
+use crate::util::patterns::commit_id;
 
 #[derive(Debug, Clone)]
 pub struct ListingFile {
@@ -27,7 +28,8 @@ pub struct Listing {
 
 impl SiteClient {
     /// The listing for a repo: None if it is not listed, has no .torrent (a licence-gated listing carries
-    /// none), the torrent lists paths this client won't write, or no file has a sha256.
+    /// none), the torrent lists paths this client won't write, the revision is not a commit id, or no file
+    /// has a sha256.
     /// `Error::Unreadable` when the site answered with something that cannot be read.
     pub async fn listed(&self, repo: &str) -> Result<Option<Listing>> {
         let SiteAnswer::Found(entry) = self.lookup(repo, None).await? else {
@@ -63,7 +65,8 @@ impl SiteClient {
                 ))
             })
             .collect();
-        let Some(commit) = entry.revision.clone() else {
+        // The commit becomes a hub cache folder name: only a real commit id is usable.
+        let Some(commit) = entry.revision.as_deref().and_then(commit_id) else {
             return Ok(None);
         };
         if files.is_empty() {

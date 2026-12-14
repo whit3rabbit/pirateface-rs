@@ -193,3 +193,19 @@ fn ranks_also_match_by_repo_id() {
     let d = decide(&p, &[old_top, other.clone()], 100, dir.path());
     assert_eq!(d.evictions, vec![other]);
 }
+
+#[test]
+fn evicting_a_grown_partial_frees_what_it_was_counted_as() {
+    // A partial recorded at 10 bytes that now has 50 on disk counts 50 against the budget, so evicting
+    // it must free 50, not 10.
+    let dir = tempfile::tempdir().unwrap();
+    let mut partial = held(dir.path(), "hp", "a/old", "p.bin", 50);
+    partial.partial = true;
+    partial.size_bytes = 10;
+    let kept = held(dir.path(), "hk", "a/kept", "k.bin", 40);
+    let p = plan(vec![model("a/new", "hn", vec![file("n", 50)])], &["hp"]);
+    let d = decide(&p, &[partial.clone(), kept], 100, dir.path());
+    assert_eq!(d.evictions, vec![partial]);
+    assert_eq!(d.jobs.len(), 1);
+    assert!(d.skipped.is_empty(), "{:?}", d.skipped);
+}

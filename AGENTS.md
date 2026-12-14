@@ -25,6 +25,10 @@ behavior unless there is a stated reason not to. Known deliberate differences:
   evicting its files.
 - `pf keep` uses its own KRPC client (`src/dht/`, IPv4, read-only nodes) because librqbit has no BEP 44.
 - `pf dedupe` is Unix-only (no inode or link-count API on stable Windows without new dependencies).
+- Commit ids (HF `sha`, site `revision`, ref files) must be 40 hex before use (`patterns::commit_id`);
+  `pf work` repo ids and library `Request.repo` must pass `is_repo`.
+- Control characters in file names are refused on every OS; remote text is printed through
+  `util::text::printable`. The seed skip list (`seed/package.rs`) is wider than Python's.
 
 The README section "Differences from the Python client" is the user-facing list; keep both in step.
 Every Python command and flag is ported (parity target: upstream `3470e25`).

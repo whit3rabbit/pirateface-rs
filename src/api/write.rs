@@ -66,10 +66,24 @@ impl SiteClient {
         body: &Value,
         timeout: u64,
     ) -> (u16, Option<Value>) {
+        let (code, answer, _) = self.post_answer_body(key, path, body, timeout).await;
+        (code, answer)
+    }
+
+    /// `post_answer`, plus the body bytes as received (empty when there was none or it was not read):
+    /// serde_json sorts object keys, so a message that shows the site's object parses these instead.
+    pub async fn post_answer_body(
+        &self,
+        key: &str,
+        path: &str,
+        body: &Value,
+        timeout: u64,
+    ) -> (u16, Option<Value>, Vec<u8>) {
         let down = |why: String| {
             (
                 0,
                 Some(json!({ "error": format!("could not reach {} ({why})", self.base) })),
+                Vec::new(),
             )
         };
         let data = match serde_json::to_vec(body) {
@@ -102,13 +116,13 @@ impl SiteClient {
         let code = status.as_u16();
         if bytes.is_empty() {
             return match code {
-                300.. => (code, Some(json!({ "error": reason }))),
-                _ => (code, None),
+                300.. => (code, Some(json!({ "error": reason })), bytes),
+                _ => (code, None, bytes),
             };
         }
         match serde_json::from_slice(&bytes) {
-            Ok(v) => (code, Some(v)),
-            Err(_) if code >= 300 => (code, Some(json!({ "error": reason }))),
+            Ok(v) => (code, Some(v), bytes),
+            Err(_) if code >= 300 => (code, Some(json!({ "error": reason })), bytes),
             // A 2xx that is not JSON (a captive portal, a proxy page) is not an answer to act on.
             Err(_) => down("its answer could not be read".into()),
         }

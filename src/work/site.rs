@@ -75,7 +75,8 @@ pub async fn release(site: &SiteClient, key: &str, lease_id: &str) -> Answer {
     site.post_answer(key, "/api/work/lease", &body, 30).await
 }
 
-/// Post the .torrent and the per-file sha256 manifest, plus the block proof fields.
+/// Post the .torrent and the per-file sha256 manifest, plus the block proof fields. Also returns the
+/// body as sent, for the "unexpected 200 body" line (which shows the site's key order).
 pub async fn complete(
     site: &SiteClient,
     key: &str,
@@ -83,7 +84,7 @@ pub async fn complete(
     torrent: &[u8],
     manifest: &Value,
     block_proofs: &Value,
-) -> Answer {
+) -> (u16, Option<Value>, Vec<u8>) {
     let mut body = json!({
         "leaseId": lease_id,
         "torrent": data_encoding::BASE64.encode(torrent),
@@ -92,7 +93,7 @@ pub async fn complete(
     if let (Some(b), Some(p)) = (body.as_object_mut(), block_proofs.as_object()) {
         b.extend(p.clone());
     }
-    site.post_answer(key, "/api/work/complete", &body, 330)
+    site.post_answer_body(key, "/api/work/complete", &body, 330)
         .await
 }
 

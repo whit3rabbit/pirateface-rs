@@ -149,3 +149,22 @@ fn index_rows_warnings_and_errors() {
             .ends_with(&format!(": '{}'", missing.display()))
     );
 }
+
+#[test]
+fn over_long_index_lines_are_skipped() {
+    let dir = tempfile::tempdir().unwrap();
+    let digest = "ab".repeat(32);
+    let row = format!(r#"{{"sha256":"{digest}","source":"hf","repo_or_tag":"o/m"}}"#);
+    let idx = dir.path().join("idx.gz");
+    gz(&idx, &["x".repeat(5 * MIB), row]);
+    let wanted: HashSet<String> = [digest.clone()].into();
+    let mut notes = Vec::new();
+    let rows = origin::load_index(&idx, &wanted, &mut |m| notes.push(m)).unwrap();
+    assert_eq!(rows.len(), 1, "the line after the long one still reads");
+    assert_eq!(notes.len(), 1);
+    assert!(
+        notes[0].contains("line 1: longer than 4 MiB"),
+        "{}",
+        notes[0]
+    );
+}

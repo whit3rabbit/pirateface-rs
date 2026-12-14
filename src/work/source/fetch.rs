@@ -45,7 +45,15 @@ impl RateLimiter {
             let Ok(mut s) = self.state.lock() else { return };
             let started = *s.0.get_or_insert_with(Instant::now);
             s.1 += count;
-            started + Duration::from_secs_f64(s.1 as f64 / self.bytes_per_second)
+            // A rate that is not a positive finite number gives no usable deadline: no pacing, rather
+            // than a panic (`run_consented` refuses such rates; this guards other callers).
+            let due = Duration::try_from_secs_f64(s.1 as f64 / self.bytes_per_second)
+                .ok()
+                .and_then(|d| started.checked_add(d));
+            match due {
+                Some(t) => t,
+                None => return,
+            }
         };
         tokio::time::sleep_until(deadline.into()).await;
     }

@@ -77,6 +77,8 @@ fn refuses_unsafe_listings() {
         &[&[][..]],
         &[&["A"][..], &["a"][..]],
         &[&["a"][..], &["a", "b"][..]],
+        &[&["a\x1b[2Jb"][..]],
+        &[&["dir\r", "x"][..]],
     ] {
         let err = TorrentMeta::parse(&torrent_with(bad, None)).unwrap_err();
         assert!(matches!(err, Error::Unsafe(_)), "{bad:?}: {err}");
@@ -97,4 +99,22 @@ fn skips_pad_files() {
 fn refuses_oversized_and_garbage() {
     assert!(TorrentMeta::parse(&vec![b'd'; 5_000_000]).is_err());
     assert!(TorrentMeta::parse(b"<html>").is_err());
+}
+
+#[test]
+fn refuses_sizes_that_overflow_offsets() {
+    let file = |name: &str| {
+        Value::dict([
+            ("length", Value::Int(i64::MAX)),
+            ("path", Value::List(vec![Value::str(name)])),
+        ])
+    };
+    let info = Value::dict([
+        ("files", Value::List(vec![file("a"), file("b"), file("c")])),
+        ("name", Value::str("m")),
+        ("piece length", Value::Int(16384)),
+        ("pieces", Value::bytes(vec![0u8; 20])),
+    ]);
+    let err = TorrentMeta::parse(&encode(&Value::dict([("info", info)]))).unwrap_err();
+    assert!(matches!(err, Error::Unsafe(_)), "{err}");
 }

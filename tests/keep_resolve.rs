@@ -214,3 +214,34 @@ async fn pointer_text_and_json() {
     assert!(outs(&r.lines)[0].contains("\"seq\": null,\n  \"warning\""));
     assert!(outs(&r.lines)[0].ends_with("\"t\": []\n}"));
 }
+
+#[test]
+fn hostile_pointer_text_cannot_add_or_restyle_lines() {
+    // Anyone can sign a pointer: a newline in the note must not print a fake magnet line, and escapes
+    // must not reach the terminal.
+    let e = Entry {
+        ih: Some("a".repeat(40)),
+        n: Some("m\u{1b}[2J\u{202e}x".into()),
+        note: Some("ok\n    magnet  magnet:?xt=urn:btih:evil".into()),
+        ..Entry::default()
+    };
+    let value = record::encode(REPO, &[e]);
+    let w = Err("down".to_owned());
+    let r = resolve::report(REPO, &w, Some((1, value)), false, false, false);
+    let lines = outs(&r.lines);
+    assert!(
+        lines
+            .iter()
+            .all(|l| !l.contains('\n') || l.starts_with('\n'))
+    );
+    assert!(
+        lines
+            .iter()
+            .all(|l| !l.contains('\u{1b}') && !l.contains('\u{202e}'))
+    );
+    assert!(
+        lines.contains(&"    name    m\\u{1b}[2J\\u{202e}x"),
+        "{lines:?}"
+    );
+    assert!(lines.contains(&"    note    ok\\u{a}    magnet  magnet:?xt=urn:btih:evil"));
+}

@@ -152,7 +152,13 @@ impl TorrentMeta {
                 let attr = f.get("attr").and_then(Value::as_bytes).unwrap_or_default();
                 let parts = f.get("path").and_then(Value::as_list).unwrap_or_default();
                 let start = offset;
-                offset += size;
+                // Lengths are attacker-chosen up to i64::MAX each: a wrapped offset would map pieces to
+                // the wrong files.
+                offset = offset.checked_add(size).ok_or_else(|| {
+                    Error::Unsafe(format!(
+                        "{name}: file sizes add up past what fits in 64 bits"
+                    ))
+                })?;
                 if attr.contains(&b'p') {
                     continue;
                 }

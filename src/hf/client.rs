@@ -12,6 +12,7 @@ use crate::error::{Error, Result};
 use crate::net::{hf_client, host_of, read_limited};
 use crate::torrent::meta::quote_path;
 use crate::util::hash::Fingerprint;
+use crate::util::patterns::{commit_id, is_repo};
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct Lfs {
@@ -138,6 +139,12 @@ impl HfClient {
         revision: Option<&str>,
         with_token: bool,
     ) -> Result<InfoAnswer> {
+        // The repo goes into the URL unencoded and later into hub cache folder names.
+        if !is_repo(repo) {
+            return Err(Error::Invalid(format!(
+                "{repo:?} is not an owner/name repo id"
+            )));
+        }
         let rev = quote_segment(revision.unwrap_or("main"));
         let url = format!(
             "{}/api/models/{repo}/revision/{rev}?blobs=true",
@@ -181,8 +188,14 @@ impl HfClient {
             )));
         }
         let body = read_limited(resp, 64 << 20).await?;
-        let info: ModelInfo = serde_json::from_slice(&body).map_err(|e| {
+        let mut info: ModelInfo = serde_json::from_slice(&body).map_err(|e| {
             Error::Unreadable(format!("Hugging Face's model info could not be read ({e})"))
+        })?;
+        info.sha = commit_id(&info.sha).ok_or_else(|| {
+            Error::Unsafe(format!(
+                "Hugging Face named {repo}'s commit {:?}, not a 40-character hex id",
+                info.sha
+            ))
         })?;
         Ok(InfoAnswer::Found(Box::new(info)))
     }

@@ -26,6 +26,23 @@ fn first_chars(s: &str, n: usize) -> String {
     s.chars().take(n).collect()
 }
 
+/// Text from the DHT or the site, safe to print on a terminal. Anyone can write a pointer, so its
+/// name and note may carry newlines (a fake "magnet" line), ANSI escapes or bidi overrides; each such
+/// character is shown as `\u{..}` instead. `--json` needs none of this: JSON escapes control
+/// characters itself.
+pub fn printable(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        let bidi = matches!(c, '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
+        if c.is_control() || bidi {
+            out.push_str(&format!("\\u{{{:x}}}", u32::from(c)));
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
 /// Python counts bools as ints (True == 1).
 fn as_int(v: &Value) -> Option<i128> {
     match v {
@@ -68,7 +85,7 @@ pub fn witness(
     let total = format!("{at_least}{}", mb(known as f64));
     let mut facts = vec![format!(
         "revision {}",
-        first_chars(&py_str(e.get("revision")), 7)
+        printable(&first_chars(&py_str(e.get("revision")), 7))
     )];
     if !sizes.is_empty() {
         facts.extend([count, total]);
@@ -77,12 +94,12 @@ pub fn witness(
         Some(Value::String(s)) if !s.is_empty() => s.clone(),
         _ => repo.to_owned(),
     };
-    let by = by.split('/').next().unwrap_or_default().to_owned();
+    let by = printable(by.split('/').next().unwrap_or_default());
     let mut out = vec![
         format!("Published by {by} on Hugging Face"),
         format!(
             "Witnessed by Pirate Face on {} ({})",
-            first_chars(&py_str(e.get("witnessedAt")), 10),
+            printable(&first_chars(&py_str(e.get("witnessedAt")), 10)),
             facts.join(", ")
         ),
     ];
@@ -90,10 +107,13 @@ pub fn witness(
         for f in &w.files {
             let n = match f.get("size") {
                 None | Some(Value::Null) => "?".to_owned(),
-                Some(v) => py_str(Some(v)),
+                Some(v) => printable(&py_str(Some(v))),
             };
-            let sha = f.get("sha256").map_or("-".to_owned(), |v| py_str(Some(v)));
-            out.push(format!("    {sha}  {n:>12}  {}", py_str(f.get("path"))));
+            let sha = f
+                .get("sha256")
+                .map_or("-".to_owned(), |v| printable(&py_str(Some(v))));
+            let path = printable(&py_str(f.get("path")));
+            out.push(format!("    {sha}  {n:>12}  {path}"));
         }
         if w.files_truncated {
             out.push("    (list truncated)".into());
@@ -125,11 +145,11 @@ pub fn utc(secs: u64) -> String {
 /// One entry's facts, labels aligned (and dimmed on a terminal), as `ui.aligned` prints them.
 pub fn entry(e: &Entry, dim: bool) -> Vec<String> {
     let rows: Vec<(&str, String)> = [
-        ("name", e.n.clone()),
+        ("name", e.n.as_deref().map(printable)),
         ("size", e.sz.map(|s| mb(s as f64))),
         ("files", e.f.map(|f| f.to_string())),
         ("published", e.at.map(utc)),
-        ("note", e.note.clone()),
+        ("note", e.note.as_deref().map(printable)),
         ("magnet", Some(magnet_of(e))),
     ]
     .into_iter()

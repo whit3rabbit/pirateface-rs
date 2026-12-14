@@ -14,6 +14,7 @@ mod work;
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
+use pirateface::util::text::printable;
 
 const ABOUT: &str = "Get a model, seed it, then add the layers the swarm can use.
 
@@ -125,7 +126,8 @@ pub fn main() -> ExitCode {
             result = run(cli) => match result {
                 Ok(code) => code,
                 Err(e) => {
-                    eprintln!("error: {e:#}");
+                    // Errors carry site and Hugging Face text: escape terminal controls.
+                    eprintln!("error: {}", printable(&format!("{e:#}")));
                     ExitCode::FAILURE
                 }
             },

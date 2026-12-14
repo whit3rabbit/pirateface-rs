@@ -65,7 +65,7 @@ pub(crate) fn from_listing(
     listing: Listing,
     source: PlanSource,
 ) -> Result<Plan> {
-    if !(revision == "main" || revision == listing.commit) {
+    if !(revision == "main" || revision.eq_ignore_ascii_case(&listing.commit)) {
         return Err(Error::NotFound(format!(
             "{repo}: revision {revision} is not the one Pirate Face lists ({})",
             listing.commit

@@ -129,13 +129,40 @@ fn staging_links_model_files_and_refuses_links_out() {
     std::fs::write(src.join("sub/w.safetensors"), "w").unwrap();
     std::fs::write(src.join(".git/HEAD"), "x").unwrap();
     std::fs::write(src.join("key.pem"), "secret").unwrap();
+    for secret in [
+        "id_ed25519",
+        "id_ecdsa.pub",
+        "cert.p12",
+        "credentials.json",
+        "sub/token",
+    ] {
+        std::fs::write(src.join(secret), "secret").unwrap();
+    }
+    std::fs::write(src.join("tokenizer.json"), "{}").unwrap();
     std::os::unix::fs::symlink(src.join("config.json"), src.join("inside.json")).unwrap();
     let (included, skipped) = package::stage(&src, &dest).unwrap();
     assert_eq!(
         included,
-        ["config.json", "inside.json", "sub/w.safetensors"]
+        [
+            "config.json",
+            "inside.json",
+            "sub/w.safetensors",
+            "tokenizer.json"
+        ]
     );
-    assert_eq!(skipped, [".git/HEAD", "key.pem"]); // reported, never linked
+    // Reported, never linked.
+    assert_eq!(
+        skipped,
+        [
+            ".git/HEAD",
+            "cert.p12",
+            "credentials.json",
+            "id_ecdsa.pub",
+            "id_ed25519",
+            "key.pem",
+            "sub/token"
+        ]
+    );
     assert!(
         std::fs::symlink_metadata(dest.join("sub/w.safetensors"))
             .unwrap()

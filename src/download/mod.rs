@@ -108,6 +108,13 @@ impl Downloader {
 
     /// Resolve what `req` covers without downloading anything.
     pub async fn plan(&self, req: &Request) -> Result<Plan> {
+        // Library and blocking callers skip the CLI's check; the repo becomes URL parts and cache folders.
+        if !crate::util::patterns::is_repo(&req.repo) {
+            return Err(crate::Error::Invalid(format!(
+                "{:?} is not an owner/name repo id",
+                req.repo
+            )));
+        }
         let resolved =
             plan::resolve(&self.hf, &self.site, &req.repo, req.revision.as_deref()).await;
         let mut plan = match resolved {

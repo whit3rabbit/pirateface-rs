@@ -180,6 +180,36 @@ pub async fn run_consented(
         },
         None => Lane::beside_key(opts.name.clone()),
     };
+    let max_bytes = match opts.max_size_gib {
+        Some(g) => Some(
+            g.checked_mul(1 << 30)
+                .ok_or_else(|| Error::Invalid("--max-size is too large".into()))?,
+        ),
+        None => None,
+    };
+    // Library callers skip the CLI's parser: a rate of 0, a negative or a non-finite one would make
+    // the limiter's pause infinite (and Duration panics on that).
+    let rate = match opts.max_download_rate {
+        Some(r) if r > 0.0 && (r * 1_000_000.0).is_finite() => Some(r * 1_000_000.0),
+        Some(_) => {
+            return Err(Error::Invalid(
+                "--max-download-rate must be a positive number of MB/s".into(),
+            ));
+        }
+        None => None,
+    };
+    // The lock comes first: clearing progress while another worker holds this lane would delete the
+    // checkpoint it is writing.
+    let _lock = match state::lock(&lane) {
+        Ok(l) => l,
+        Err(state::LockError::Held) => {
+            return Err(Error::Refused(format!(
+                "worker {} already has an active checkpoint lock; stop it or choose another --name",
+                lane.label()
+            )));
+        }
+        Err(state::LockError::Io(e)) => return Err(Error::Refused(e)),
+    };
     if opts.clear_progress {
         state::clear_files(&lane)
             .map_err(|e| Error::Refused(format!("could not remove progress checkpoint: {e}")))?;
@@ -189,13 +219,6 @@ pub async fn run_consented(
     }
     let site = Arc::new(SiteClient::new(config)?);
     let trackers = site.trackers(Some(&key)).await;
-    let max_bytes = match opts.max_size_gib {
-        Some(g) => Some(
-            g.checked_mul(1 << 30)
-                .ok_or_else(|| Error::Invalid("--max-size is too large".into()))?,
-        ),
-        None => None,
-    };
     let ctx = Ctx {
         hf: Arc::new(HfClient::new(config)?),
         site,
@@ -209,19 +232,9 @@ pub async fn run_consented(
         once: opts.once,
         idle: opts.idle,
         max_bytes,
-        rate: opts.max_download_rate.map(|r| r * 1_000_000.0),
+        rate,
         connections: opts.connections.clamp(1, source::MAX_CONNECTIONS),
         threads: opts.hashing_threads.max(1),
-    };
-    let _lock = match state::lock(&ctx.lane) {
-        Ok(l) => l,
-        Err(state::LockError::Held) => {
-            return Err(Error::Refused(format!(
-                "worker {} already has an active checkpoint lock; stop it or choose another --name",
-                ctx.lane.label()
-            )));
-        }
-        Err(state::LockError::Io(e)) => return Err(Error::Refused(e)),
     };
     let sleep = hooks.sleep.unwrap_or_else(default_sleep);
     runner::run_locked(&ctx, &run_opts, &sleep).await

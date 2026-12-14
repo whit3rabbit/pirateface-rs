@@ -78,6 +78,9 @@ pub struct Scan {
     /// digest -> shared store path. Private so a `Scan` only comes from `scan`.
     #[cfg_attr(not(unix), allow(dead_code))]
     shared: HashMap<String, PathBuf>,
+    /// Every hashed blob as it was listed: `apply` touches only blobs and targets still like this.
+    #[cfg(unix)]
+    stamps: HashMap<PathBuf, candidates::Stamp>,
 }
 
 /// Linked counts from `apply`: (done, attempted) for shared-store duplicates and for group files.
@@ -150,7 +153,7 @@ pub fn scan(root: &Path) -> Result<Scan> {
             per_repo_bytes += e.size;
         }
     }
-    let (shared, by_digest) = compare::hash_entries(&entries, &mut errors);
+    let (shared, by_digest, stamps) = compare::hash_entries(&entries, &mut errors);
     let (dups, groups) = compare::find_duplicates(&by_digest, &shared);
     Ok(Scan {
         root,
@@ -162,6 +165,7 @@ pub fn scan(root: &Path) -> Result<Scan> {
         groups,
         errors,
         shared,
+        stamps,
     })
 }
 
@@ -173,7 +177,8 @@ pub fn scan(_root: &Path) -> Result<Scan> {
 }
 
 /// Hardlink every unpinned duplicate: shared-store duplicates onto the store blob, then group files
-/// onto each group's kept file. Pinned files are left alone. Each skipped file is reported via `skip`.
+/// onto each group's kept file. Pinned files, and any blob or target that changed since the scan, are
+/// left alone. Each skipped file is reported via `skip`.
 #[cfg(unix)]
 pub fn apply(scan: &Scan, skip: &mut dyn FnMut(String)) -> Applied {
     let mut out = Applied::default();
@@ -182,7 +187,7 @@ pub fn apply(scan: &Scan, skip: &mut dyn FnMut(String)) -> Applied {
         let linked = scan
             .shared
             .get(&d.sha256)
-            .is_some_and(|target| compare::link_to(target, &d.blob, skip));
+            .is_some_and(|target| compare::link_to(target, &d.blob, &scan.stamps, skip));
         if linked {
             out.shared.0 += 1;
         }
@@ -191,7 +196,7 @@ pub fn apply(scan: &Scan, skip: &mut dyn FnMut(String)) -> Applied {
         let keep = &g.files[0].blob;
         for f in g.files.iter().skip(1).filter(|f| f.nlink <= 1) {
             out.groups.1 += 1;
-            if compare::link_to(keep, &f.blob, skip) {
+            if compare::link_to(keep, &f.blob, &scan.stamps, skip) {
                 out.groups.0 += 1;
             }
         }

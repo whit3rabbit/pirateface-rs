@@ -49,7 +49,14 @@ pub fn decide(plan: &Plan, held: &[HeldFile], budget_bytes: u64, fleet_dir: &Pat
         .map(|e| (e.infohash.as_str(), e.path.as_str()))
         .collect();
     let mut occupied = i128::from(store::occupied_bytes(fleet_dir, held));
-    let mut pool = store::evictable(held, &plan.evict);
+    // Each candidate with the bytes it is counted as in `occupied`, so evicting it frees that much.
+    let mut pool: Vec<(HeldFile, i128)> = store::evictable(held, &plan.evict)
+        .into_iter()
+        .map(|e| {
+            let bytes = i128::from(store::held_bytes(fleet_dir, &e));
+            (e, bytes)
+        })
+        .collect();
     // Least priority first: superseded files the plan no longer lists, then the last-ranked models.
     // Later models overwrite earlier ones for a shared key, and an unranked entry sorts by the number
     // of keys, exactly as the Python dict does.
@@ -67,7 +74,7 @@ pub fn decide(plan: &Plan, held: &[HeldFile], budget_bytes: u64, fleet_dir: &Pat
             .unwrap_or(unranked)
     };
     // A stable sort, highest rank first, keeps the evict list's order among equals (as Python's does).
-    pool.sort_by_key(|e| std::cmp::Reverse(rank(e)));
+    pool.sort_by_key(|(e, _)| std::cmp::Reverse(rank(e)));
     for model in &plan.models {
         let mut fitting = Vec::new();
         for file in &model.files {
@@ -80,7 +87,7 @@ pub fn decide(plan: &Plan, held: &[HeldFile], budget_bytes: u64, fleet_dir: &Pat
             let mut room = occupied;
             let mut taken = 0;
             while taken < pool.len() && room + need > budget {
-                room -= i128::from(pool[taken].size_bytes);
+                room -= pool[taken].1;
                 taken += 1;
             }
             if room + need > budget {
@@ -92,7 +99,9 @@ pub fn decide(plan: &Plan, held: &[HeldFile], budget_bytes: u64, fleet_dir: &Pat
                 });
                 continue;
             }
-            decision.evictions.extend(pool.drain(..taken));
+            decision
+                .evictions
+                .extend(pool.drain(..taken).map(|(e, _)| e));
             occupied = room + need;
             fitting.push(file.clone());
         }

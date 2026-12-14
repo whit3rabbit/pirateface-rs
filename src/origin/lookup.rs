@@ -13,6 +13,29 @@ use crate::api::{MAX_HASHES_PER_CALL, SiteClient};
 use crate::error::{Error, Result};
 use crate::util::patterns::is_hex;
 
+/// The longest trust-index line read; real rows are a few hundred bytes.
+const MAX_LINE: u64 = 4 << 20;
+
+/// Drop the rest of an over-long line without buffering it.
+fn skip_line(r: &mut impl BufRead) -> std::io::Result<()> {
+    loop {
+        let buf = r.fill_buf()?;
+        if buf.is_empty() {
+            return Ok(());
+        }
+        match buf.iter().position(|&b| b == b'\n') {
+            Some(p) => {
+                r.consume(p + 1);
+                return Ok(());
+            }
+            None => {
+                let n = buf.len();
+                r.consume(n);
+            }
+        }
+    }
+}
+
 /// sha256 -> rows, from a trust-index.jsonl.gz. Only digests in `wanted` are kept (the index can be far
 /// larger than the files asked about). Unparsable lines are reported through `note` and skipped; lines
 /// that are not objects or carry no valid sha256 are skipped silently, as the Python client does.
@@ -40,9 +63,30 @@ pub fn load_index(
             bytes_repr(&magic)
         )));
     }
-    let reader = BufReader::new(MultiGzDecoder::new(Cursor::new(magic).chain(file)));
-    for (i, line) in reader.lines().enumerate() {
-        let line = line.map_err(|e| Error::Unreadable(e.to_string()))?;
+    let mut reader = BufReader::new(MultiGzDecoder::new(Cursor::new(magic).chain(file)));
+    let mut buf = Vec::new();
+    for i in 0.. {
+        buf.clear();
+        // Bounded: a crafted gzip can inflate to one endless line. Python reads it whole.
+        let read = (&mut reader)
+            .take(MAX_LINE + 1)
+            .read_until(b'\n', &mut buf)
+            .map_err(|e| Error::Unreadable(e.to_string()))?;
+        if read == 0 {
+            break;
+        }
+        if buf.len() as u64 > MAX_LINE {
+            skip_line(&mut reader).map_err(|e| Error::Unreadable(e.to_string()))?;
+            note(format!(
+                "warning: {} line {}: longer than {} MiB, skipped",
+                path.display(),
+                i + 1,
+                MAX_LINE >> 20
+            ));
+            continue;
+        }
+        let line = std::str::from_utf8(&buf)
+            .map_err(|_| Error::Unreadable("stream did not contain valid UTF-8".into()))?;
         let line = line.trim();
         if line.is_empty() {
             continue;

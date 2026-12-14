@@ -13,10 +13,15 @@ use crate::error::{Error, Result};
 use crate::torrent::TorrentMeta;
 use crate::util::paths::{repo_folder, unsafe_path};
 
-/// Hidden paths (.git, .cache, .env), keys and partial downloads stay out of the torrent.
+/// Hidden paths (.git, .cache, .env), keys and partial downloads stay out of the torrent. Wider than the
+/// Python client's list: SSH keys of every type, PKCS#12 bundles, and credential and token files (exact
+/// names, so tokenizer.json stays) would otherwise land in a public torrent.
 static SKIP: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(^|/)(\.|__pycache__/|id_rsa)|\.(pem|key|incomplete|lock|part)$")
-        .expect("static regex")
+    Regex::new(concat!(
+        r"(^|/)(\.|__pycache__/|id_(rsa|dsa|ecdsa|ed25519)|(credentials\.json|token)$)",
+        r"|\.(pem|key|p12|pfx|incomplete|lock|part)$"
+    ))
+    .expect("static regex")
 });
 
 const HF_HUB: [&str; 3] = ["models--", "datasets--", "spaces--"];

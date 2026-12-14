@@ -3,6 +3,8 @@
 
 use serde_json::Value;
 
+use crate::origin::json::{Json, python_float_repr};
+
 /// A leased job. `raw` is the site's object as sent: the lease checkpoint saves it unchanged.
 #[derive(Debug, Clone)]
 pub struct Job {
@@ -73,23 +75,36 @@ fn py_str_repr(s: &str) -> String {
     out
 }
 
-/// Python's repr() of a parsed JSON value, so "Not listed (unexpected 200 body): {...}" reads the same.
-pub fn py_repr(v: &Value) -> String {
+/// Python's repr() of a JSON value parsed with its key order kept (`origin::Json`), so "Not listed
+/// (unexpected 200 body): {...}" reads the same as the Python client's dict.
+pub fn py_repr_json(v: &Json) -> String {
     match v {
-        Value::Null => "None".into(),
-        Value::Bool(true) => "True".into(),
-        Value::Bool(false) => "False".into(),
-        Value::Number(n) => n.to_string(),
-        Value::String(s) => py_str_repr(s),
-        Value::Array(a) => format!("[{}]", a.iter().map(py_repr).collect::<Vec<_>>().join(", ")),
-        Value::Object(o) => format!(
+        Json::Null => "None".into(),
+        Json::Bool(true) => "True".into(),
+        Json::Bool(false) => "False".into(),
+        Json::Number(n) => match n.as_f64().filter(|_| n.is_f64()) {
+            Some(f) => python_float_repr(f),
+            None => n.to_string(),
+        },
+        Json::String(s) => py_str_repr(s),
+        Json::Array(a) => format!(
+            "[{}]",
+            a.iter().map(py_repr_json).collect::<Vec<_>>().join(", ")
+        ),
+        Json::Object(o) => format!(
             "{{{}}}",
             o.iter()
-                .map(|(k, v)| format!("{}: {}", py_str_repr(k), py_repr(v)))
+                .map(|(k, v)| format!("{}: {}", py_str_repr(k), py_repr_json(v)))
                 .collect::<Vec<_>>()
                 .join(", ")
         ),
     }
+}
+
+/// `py_repr_json` of a serde_json value. Its objects have already lost the sender's key order (they
+/// come out sorted), so use `py_repr_json` on the raw body when the order shows.
+pub fn py_repr(v: &Value) -> String {
+    serde_json::from_value::<Json>(v.clone()).map_or_else(|_| v.to_string(), |j| py_repr_json(&j))
 }
 
 /// Python's str() of a value: a string as itself, anything else as its repr.
@@ -103,7 +118,11 @@ pub fn py_str(v: &Value) -> String {
 /// The site's error text, or `default`. A body is JSON the site chose, so it may not be an object.
 pub fn said(answer: Option<&Value>, default: &str) -> String {
     match answer {
-        Some(Value::Object(o)) => o.get("error").map_or_else(|| default.to_owned(), py_str),
+        // The site's own words are printed: escape anything that would drive the terminal.
+        Some(Value::Object(o)) => o.get("error").map_or_else(
+            || default.to_owned(),
+            |v| crate::util::text::printable(&py_str(v)).into_owned(),
+        ),
         _ => default.to_owned(),
     }
 }
@@ -148,9 +167,9 @@ pub fn job_problem(job: &Value) -> Option<String> {
     let Some(repo) = j.get("repoId").and_then(Value::as_str) else {
         return Some("job.repoId is missing or not a string".into());
     };
-    match repo.split_once('/') {
-        Some((owner, name)) if !owner.is_empty() && !name.is_empty() => {}
-        _ => return Some("job.repoId is not an owner/name pair".into()),
+    // Stricter than Python's owner/name split: the id goes unencoded into Hugging Face URLs.
+    if !crate::util::patterns::is_repo(repo) {
+        return Some("job.repoId is not an owner/name pair".into());
     }
     let Some(files) = j.get("files").and_then(Value::as_array) else {
         return Some("job.files is missing or not a list".into());
@@ -234,14 +253,20 @@ mod tests {
 
     #[test]
     fn repr_matches_python() {
-        let v = json!({"ok": false, "status": "x'y", "n": [1, null, true]});
+        // repr(json.loads(body)): the keys in the order sent, Python's float repr.
+        let body = r#"{"ok": false, "status": "x'y", "n": [1, null, true, 1e16, 2.5]}"#;
+        let v: Json = serde_json::from_str(body).expect("json");
         assert_eq!(
-            py_repr(&v),
-            r#"{'n': [1, None, True], 'ok': False, 'status': "x'y"}"#
+            py_repr_json(&v),
+            r#"{'ok': False, 'status': "x'y", 'n': [1, None, True, 1e+16, 2.5]}"#
         );
         assert_eq!(said(Some(&json!({"error": "busy"})), "d"), "busy");
         assert_eq!(said(Some(&json!(["x"])), "d"), "d");
         assert_eq!(said(None, "d"), "d");
+        assert_eq!(
+            said(Some(&json!({"error": "a\u{1b}[2Jb"})), "d"),
+            "a\\x1b[2Jb"
+        );
     }
 
     #[test]
@@ -253,10 +278,13 @@ mod tests {
             job_problem(&bad).as_deref(),
             Some("job.files[0].size is float, not a whole number of bytes")
         );
-        let bad = json!({"leaseId": "l", "repoId": "ab", "revision": "r", "files": []});
-        assert_eq!(
-            job_problem(&bad).as_deref(),
-            Some("job.repoId is not an owner/name pair")
-        );
+        for repo in ["ab", "a/..", "a\\b/c", "/abs/x"] {
+            let bad = json!({"leaseId": "l", "repoId": repo, "revision": "r", "files": []});
+            assert_eq!(
+                job_problem(&bad).as_deref(),
+                Some("job.repoId is not an owner/name pair"),
+                "{repo}"
+            );
+        }
     }
 }

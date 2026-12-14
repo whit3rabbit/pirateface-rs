@@ -144,24 +144,28 @@ pub fn on_disk(fleet_dir: &Path, entry: &HeldFile) -> bool {
     }
 }
 
+/// Bytes one held file occupies inside the Smart Seeding directory: nothing when it is gone, what is on
+/// disk now for a partial (its entry records the size at record time), else its recorded size. Budget
+/// counts and eviction both use this, so evicting a file frees exactly what it was counted as.
+pub fn held_bytes(fleet_dir: &Path, entry: &HeldFile) -> i64 {
+    if !on_disk(fleet_dir, entry) {
+        return 0;
+    }
+    if !entry.partial {
+        return entry.size_bytes;
+    }
+    file_path(fleet_dir, entry)
+        .and_then(|p| std::fs::metadata(p).ok())
+        .map_or(entry.size_bytes, |m| {
+            i64::try_from(m.len()).unwrap_or(i64::MAX)
+        })
+}
+
 /// Bytes the held files occupy inside the Smart Seeding directory; files that are gone count nothing.
 pub fn occupied_bytes(fleet_dir: &Path, entries: &[HeldFile]) -> i64 {
-    let mut total = 0i64;
-    for entry in entries {
-        if !on_disk(fleet_dir, entry) {
-            continue;
-        }
-        if entry.partial {
-            // A partial entry records the size at record time; count what is on disk now.
-            let now = file_path(fleet_dir, entry)
-                .and_then(|p| std::fs::metadata(p).ok())
-                .map(|m| i64::try_from(m.len()).unwrap_or(i64::MAX));
-            total = total.saturating_add(now.unwrap_or(entry.size_bytes));
-        } else {
-            total = total.saturating_add(entry.size_bytes);
-        }
-    }
-    total
+    entries
+        .iter()
+        .fold(0i64, |t, e| t.saturating_add(held_bytes(fleet_dir, e)))
 }
 
 /// Delete one held file, only when it resolves inside the Smart Seeding directory. Returns whether a

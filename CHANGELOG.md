@@ -38,6 +38,31 @@ binaries are `pf` and `pirateface`.
 - `pf dedupe`: find Hugging Face cache blobs duplicated in the shared store; `--apply` hardlinks them.
 - `pf seed --per-file` (the explicit form of the default), matching the Python flag.
 - Every command and flag of the Python client now exists; README lists the deliberate differences.
+- Commit ids from Hugging Face, the site's listing or a hub-cache ref file must be 40 hex characters
+  before they name a snapshot folder; anything else is refused (`Error::Unsafe`) or ignored, so a
+  hostile answer can no longer place or delete files outside the cache.
+- Library and `blocking` callers, and `pf work` jobs, get repo ids checked as the CLI does (`owner/name`,
+  no `..`, slashes or backslashes beyond the one separator).
+- Torrents whose file sizes add up past 64 bits are refused instead of wrapping their offsets.
+- `pf origin --index` skips lines longer than 4 MiB with a warning instead of reading them whole.
+- `pf seed` and `pf submit` also leave out SSH keys of every type, `.p12`/`.pfx` files, and files named
+  `credentials.json` or `token`.
+- Torrent and Hugging Face file names with control characters are refused on every platform, and site
+  error text in `pf work`, `pf seed --upgrade` and `error:` lines has its control characters escaped.
+- `pf work` takes its lane lock before `--clear-progress` deletes anything, so it can no longer remove the
+  checkpoint of a worker still running on that lane.
+- `pf work`: a 429, 5xx or redirect answer to a direct lease renewal (before streaming, or the last one
+  before submitting) no longer counts as a lost lease. The lease and finished hashes are kept and the job
+  resumes after the usual pause.
+- `pf work` library callers: a `max_download_rate` that is not a positive number is refused with
+  `Error::Invalid` instead of panicking.
+- `pf work`: the "Not listed (unexpected 200 body)" line shows the site's object keys in the order sent.
+- `pf keep resolve` shows control characters and bidi overrides in DHT and site text as `\u{..}`, so a
+  pointer's name or note cannot add lines or restyle the terminal.
+- `pf dedupe --apply` skips any blob or target that changed or gained a hardlink since the scan, and never
+  deletes an existing `.dedupe-tmp` file.
+- Smart-seed: evicting a partly downloaded file frees the bytes it was counted as (its size on disk), and
+  the heartbeat's response is read with a size limit.
 
 ## 0.1.0
 

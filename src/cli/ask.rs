@@ -4,6 +4,7 @@
 use std::io::{BufRead, IsTerminal, Write};
 
 use pirateface::prompt::{Ask, NoTerminal, Yes};
+use pirateface::util::text::printable;
 use pirateface::{Error, Result};
 
 pub struct Terminal;
@@ -44,7 +45,7 @@ pub fn for_flags(yes: bool) -> Box<dyn Ask> {
 pub fn exit_for(e: anyhow::Error) -> anyhow::Result<std::process::ExitCode> {
     match e.downcast_ref::<Error>() {
         Some(Error::RateLimited(m)) => {
-            eprintln!("error: {m}");
+            eprintln!("error: {}", printable(m));
             Ok(std::process::ExitCode::from(75))
         }
         _ => Err(e),

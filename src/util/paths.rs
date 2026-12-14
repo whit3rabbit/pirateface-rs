@@ -6,6 +6,8 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
+use super::text::printable;
+
 // Names Windows can't store: reserved device names (with any extension, and the superscript digits
 // Win32 also reserves), <>:"\|?* and control characters, and a trailing dot or space.
 static WINDOWS_RESERVED: LazyLock<Regex> = LazyLock::new(|| {
@@ -16,15 +18,21 @@ static WINDOWS_INVALID: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#"[<>:"\\|?*\x00-\x1f]|[. ]$"#).expect("static regex"));
 
 /// Why `rel` ("/"-separated) can't be written under a folder as-is, or None. A part that is empty, "."
-/// or ".." or holds a backslash would leave the folder. With `windows`, names Windows can't store are
-/// refused too: there a drive letter, a stream or a device name is another way out.
+/// or ".." or holds a backslash would leave the folder. Control characters are refused everywhere
+/// (stricter than the Python client): the path is printed, and an escape sequence in it would drive the
+/// terminal. With `windows`, names Windows can't store are refused too: there a drive letter, a stream
+/// or a device name is another way out.
 pub fn unsafe_path(rel: &str, windows: bool) -> Option<String> {
+    let shown = || printable(rel);
     for part in rel.split('/') {
         if part.is_empty() || part == "." || part == ".." || part.contains('\\') {
-            return Some(format!("{rel}: leaves its folder"));
+            return Some(format!("{}: leaves its folder", shown()));
+        }
+        if part.chars().any(char::is_control) {
+            return Some(format!("{}: holds a control character", shown()));
         }
         if windows && (WINDOWS_RESERVED.is_match(part) || WINDOWS_INVALID.is_match(part)) {
-            return Some(format!("{rel}: not a valid file name on Windows"));
+            return Some(format!("{}: not a valid file name on Windows", shown()));
         }
     }
     None
@@ -108,7 +116,7 @@ mod tests {
     #[test]
     fn windows_names() {
         for bad in [
-            "CON", "nul.txt", "COM1", "LPT¹.x", "a:b", "trail.", "trail ", "x?y", "ctl\u{1}",
+            "CON", "nul.txt", "COM1", "LPT¹.x", "a:b", "trail.", "trail ", "x?y",
         ] {
             assert!(unsafe_path(bad, true).is_some(), "{bad}");
             assert!(
@@ -117,6 +125,16 @@ mod tests {
             );
         }
         assert!(unsafe_path("CONSOLE.txt", true).is_none());
+    }
+
+    #[test]
+    fn control_characters_everywhere() {
+        for bad in ["ctl\u{1}", "a\u{1b}[2J/b", "dir\r/x", "c1\u{9b}"] {
+            for windows in [false, true] {
+                let why = unsafe_path(bad, windows).unwrap();
+                assert!(!why.chars().any(|c| c.is_control()), "{why:?}");
+            }
+        }
     }
 
     #[test]

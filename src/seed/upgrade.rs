@@ -20,6 +20,7 @@ use crate::clients::{self, Client, Entry};
 use crate::error::{Error, Result};
 use crate::torrent::TorrentMeta;
 use crate::torrent::hybrid::{self, Options};
+use crate::util::text::printable;
 
 /// The superseded note must never hold up `pf seed`: the whole scan gets this long.
 const NUDGE_BUDGET: Duration = Duration::from_secs(10);
@@ -123,7 +124,7 @@ impl Seeder<'_> {
         if code != 200 {
             let why = answer["error"]
                 .as_str()
-                .map_or_else(|| answer.to_string(), str::to_owned);
+                .map_or_else(|| answer.to_string(), |e| printable(e).into_owned());
             return Err(Error::Refused(format!(
                 "Pirate Face did not take the upgrade (HTTP {code}): {why}"
             )));

@@ -6,11 +6,12 @@ use super::blocks::BlockSidecar;
 use super::build::{BuildArgs, build};
 use super::checkpoint::{Progress, load_progress};
 use super::errors::{WorkError, WorkResult};
-use super::job::{Job, aligned, gb, py_repr, said};
+use super::job::{Job, aligned, gb, py_repr, py_repr_json, said};
 use super::renewal::Lease;
 use super::source::{RateLimiter, ensure_public_repo};
 use super::state::{self, clear_files};
 use super::{Ctx, Opts, site};
+use crate::origin::Json;
 use crate::seed::checks::torrent_size_or_fail;
 use crate::seed::proofs;
 use crate::torrent::hybrid::piece_length;
@@ -140,7 +141,7 @@ pub async fn process_job(ctx: &Ctx, opts: &Opts, job: Job) -> WorkResult<Polled>
                 return Err(e);
             }
         };
-    let (status, answer) = site::complete(
+    let (status, answer, raw) = site::complete(
         &ctx.site,
         &ctx.key,
         &job.lease_id,
@@ -187,7 +188,13 @@ pub async fn process_job(ctx: &Ctx, opts: &Opts, job: Job) -> WorkResult<Polled>
     release(ctx, &job).await;
     state::clear(&ctx.lane, true)?;
     if status == 200 {
-        let shown = answer.as_ref().map_or_else(|| "None".to_owned(), py_repr);
+        // Parsed again with the key order kept: serde_json's map is sorted, Python's dict is not.
+        let ordered = serde_json::from_slice::<Json>(&raw).ok();
+        let shown = match (ordered, answer.as_ref()) {
+            (Some(j), _) => py_repr_json(&j),
+            (None, Some(a)) => py_repr(a),
+            (None, None) => "None".to_owned(),
+        };
         println!("    Not listed (unexpected 200 body): {shown}");
     } else {
         println!(

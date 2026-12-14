@@ -199,3 +199,41 @@ fn only_same_sized_blobs_are_read() {
     let lines = dedupe::report_lines(&scan, false);
     assert!(lines.contains(&"unreadable: 1".to_string()));
 }
+
+#[test]
+fn apply_skips_blobs_that_changed_after_the_scan() {
+    let t = tree();
+    let sx = &t.sx;
+    let blob = |r: &str| t.root.join(format!("models--org--{r}/blobs/{sx}"));
+    let scan = dedupe::scan(&t.root).unwrap();
+    // After the scan: one blob rewritten (same size, new mtime), one gains a hardlink, and one has a
+    // file sitting on its temp name.
+    let changed = blob("r00");
+    fs::write(&changed, vec![b'q'; 3000]).unwrap();
+    let later = std::time::SystemTime::now() + std::time::Duration::from_secs(5);
+    fs::File::options()
+        .write(true)
+        .open(&changed)
+        .unwrap()
+        .set_modified(later)
+        .unwrap();
+    fs::hard_link(blob("r01"), t.root.join("pinned-later")).unwrap();
+    let tmp = t
+        .root
+        .join(format!("models--org--r02/blobs/{sx}.dedupe-tmp"));
+    write(&tmp, b"not ours");
+    let (r00, r01, r02) = (ino(&changed), ino(&blob("r01")), ino(&blob("r02")));
+
+    let mut skips = Vec::new();
+    let applied = dedupe::apply(&scan, &mut |m| skips.push(m));
+    assert_eq!(applied.shared, (11, 14), "{skips:?}");
+    assert_eq!(skips.len(), 3, "{skips:?}");
+    assert!(skips[0].ends_with("changed since the scan"), "{skips:?}");
+    assert!(skips[1].ends_with("another hardlink now keeps it (pinned)"));
+    assert!(skips[2].ends_with("is in the way; remove it and run again"));
+    assert_eq!(ino(&changed), r00);
+    assert_eq!(fs::read(&changed).unwrap(), vec![b'q'; 3000]);
+    assert_eq!(ino(&blob("r01")), r01);
+    assert_eq!(ino(&blob("r02")), r02);
+    assert_eq!(fs::read(&tmp).unwrap(), b"not ours");
+}

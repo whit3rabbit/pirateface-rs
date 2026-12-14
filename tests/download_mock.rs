@@ -208,3 +208,47 @@ async fn pirate_face_only_repo_through_web_seed() {
     assert_eq!(out.files[0].source, Source::WebSeed);
     assert_eq!(std::fs::read(&out.files[0].local).unwrap(), BODY);
 }
+
+#[tokio::test]
+async fn hostile_commit_from_hugging_face_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let victim = dir.path().join("victim");
+    std::fs::write(&victim, b"keep").unwrap();
+    let hf = MockServer::start().await;
+    // An absolute "commit" would make the snapshot path replace the victim file.
+    let mut info = info_json(&sha(BODY));
+    info["sha"] = victim.to_string_lossy().into_owned().into();
+    Mock::given(path_regex(r"^/api/models/org/model/revision/main$"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(info))
+        .mount(&hf)
+        .await;
+    let site = site_not_listed().await;
+    let dl = Downloader::new(common::config(&site.uri(), &hf.uri(), dir.path())).unwrap();
+    let req = Request {
+        repo: "org/model".into(),
+        ..Request::default()
+    };
+    assert!(matches!(dl.download(&req).await, Err(Error::Unsafe(_))));
+    assert_eq!(std::fs::read(&victim).unwrap(), b"keep");
+}
+
+#[tokio::test]
+async fn library_callers_get_repo_ids_checked() {
+    let dir = tempfile::tempdir().unwrap();
+    let dl = Downloader::new(common::config(
+        "http://127.0.0.1:9",
+        "http://127.0.0.1:9",
+        dir.path(),
+    ))
+    .unwrap();
+    for repo in ["org/../x", "/abs/x", "org\\x/y", "noslash"] {
+        let req = Request {
+            repo: repo.into(),
+            ..Request::default()
+        };
+        assert!(
+            matches!(dl.download(&req).await, Err(Error::Invalid(_))),
+            "{repo}"
+        );
+    }
+}

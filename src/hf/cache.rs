@@ -8,6 +8,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use crate::error::{Error, IoContext, Result};
 use crate::util::atomic::{set_mode, write_bytes};
 use crate::util::paths::{repo_folder, unsafe_here};
+use crate::util::patterns::{COMMIT_ANY, commit_id};
 
 /// One repo's folder in the hub cache.
 #[derive(Debug, Clone)]
@@ -55,7 +56,10 @@ impl RepoCache {
         let path = revision
             .split('/')
             .fold(self.dir.join("refs"), |p, part| p.join(part));
-        fs::read_to_string(path).ok().map(|s| s.trim().to_owned())
+        // The ref file is outside our control (other tools write it too) and names a snapshot folder.
+        fs::read_to_string(path)
+            .ok()
+            .and_then(|s| commit_id(s.trim()))
     }
 
     /// Point `snapshots/<commit>/<path>` at `blobs/<etag>`: a relative symlink, or a copy where symlinks
@@ -147,6 +151,11 @@ impl Placement {
 
     /// Move a verified file into place and return its final path.
     pub fn commit(&self, verified: &Path, commit: &str, path: &str, etag: &str) -> Result<PathBuf> {
+        // Last check before anything is removed or linked: the commit is a folder name (and a line in
+        // local-dir metadata). Plans already refuse other commits; this keeps a future caller honest.
+        if !COMMIT_ANY.is_match(commit) {
+            return Err(Error::Unsafe(format!("{commit:?} is not a commit id")));
+        }
         set_mode(verified, 0o644)?;
         match self {
             Placement::Cache(c) => {
@@ -210,45 +219,67 @@ mod tests {
 
     #[test]
     fn cache_layout_matches_huggingface_hub() {
+        let abc = "abc".repeat(13) + "a";
         let tmp = tempfile::tempdir().unwrap();
         let c = RepoCache::new(tmp.path(), "org/model");
         assert!(c.dir.ends_with("models--org--model"));
         let place = Placement::Cache(c.clone());
         let staged = tmp.path().join("staged");
         fs::write(&staged, b"data").unwrap();
-        let out = place.commit(&staged, "abc", "sub/file.bin", "e1").unwrap();
+        let out = place.commit(&staged, &abc, "sub/file.bin", "e1").unwrap();
         assert_eq!(fs::read(&out).unwrap(), b"data");
         assert!(
             place
-                .existing("abc", "sub/file.bin", "e1", Some(4))
+                .existing(&abc, "sub/file.bin", "e1", Some(4))
                 .is_some()
         );
         assert!(
             place
-                .existing("abc", "sub/file.bin", "e1", Some(5))
+                .existing(&abc, "sub/file.bin", "e1", Some(5))
                 .is_none()
         );
         #[cfg(unix)]
         assert_eq!(fs::read_link(&out).unwrap(), Path::new("../../../blobs/e1"));
-        c.write_ref("main", "abc").unwrap();
-        assert_eq!(c.read_ref("main").as_deref(), Some("abc"));
-        assert!(c.write_ref("../x", "abc").is_err());
+        c.write_ref("main", &abc).unwrap();
+        assert_eq!(c.read_ref("main").as_deref(), Some(abc.as_str()));
+        assert!(c.write_ref("../x", &abc).is_err());
+        // A ref another tool wrote is only trusted when it names a commit.
+        c.write_ref("evil", "../../../../tmp").unwrap();
+        assert_eq!(c.read_ref("evil"), None);
     }
 
     #[test]
     fn local_dir_writes_metadata() {
+        let (c1, c2) = ("1".repeat(40), "2".repeat(40));
         let tmp = tempfile::tempdir().unwrap();
         let place = Placement::Local(tmp.path().join("out"));
         let staged = tmp.path().join("staged");
         fs::write(&staged, b"x").unwrap();
-        place.commit(&staged, "c1", "a/b.txt", "e").unwrap();
-        assert!(place.existing("c1", "a/b.txt", "e", Some(1)).is_some());
-        assert!(place.existing("c2", "a/b.txt", "e", Some(1)).is_none());
+        place.commit(&staged, &c1, "a/b.txt", "e").unwrap();
+        assert!(place.existing(&c1, "a/b.txt", "e", Some(1)).is_some());
+        assert!(place.existing(&c2, "a/b.txt", "e", Some(1)).is_none());
         let meta = fs::read_to_string(
             tmp.path()
                 .join("out/.cache/huggingface/download/a/b.txt.metadata"),
         )
         .unwrap();
-        assert!(meta.starts_with("c1\ne\n"));
+        assert!(meta.starts_with(&format!("{c1}\ne\n")));
+    }
+
+    #[test]
+    fn commit_refuses_non_commit_ids() {
+        let tmp = tempfile::tempdir().unwrap();
+        let victim = tmp.path().join("victim");
+        fs::write(&victim, b"keep").unwrap();
+        let place = Placement::Cache(RepoCache::new(&tmp.path().join("hub"), "org/model"));
+        let staged = tmp.path().join("staged");
+        fs::write(&staged, b"x").unwrap();
+        for bad in [victim.to_string_lossy().into_owned(), "../../..".into()] {
+            assert!(matches!(
+                place.commit(&staged, &bad, "f", "e"),
+                Err(Error::Unsafe(_))
+            ));
+        }
+        assert_eq!(fs::read(&victim).unwrap(), b"keep");
     }
 }

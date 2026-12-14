@@ -29,6 +29,12 @@ pub fn is_repo(s: &str) -> bool {
     REPO_STRICT.is_match(s)
 }
 
+/// A 40-hex commit id, lowercased, or None. Commits from Hugging Face, the site or a ref file become
+/// folder names in the hub cache, so anything else (`..`, `/abs`, newlines) is refused before use.
+pub fn commit_id(s: &str) -> Option<String> {
+    COMMIT_ANY.is_match(s).then(|| s.to_ascii_lowercase())
+}
+
 /// True for 40 or 64 hex characters (any case).
 pub fn is_hex(s: &str, len: usize) -> bool {
     s.len() == len && s.bytes().all(|b| b.is_ascii_hexdigit())
@@ -45,6 +51,15 @@ mod tests {
         assert!(!is_repo("-a/b"));
         assert!(!is_repo("a/b/c"));
         assert!(!is_repo(&format!("a/{}", "b".repeat(97))));
+    }
+
+    #[test]
+    fn commits() {
+        let c = "A".repeat(40);
+        assert_eq!(commit_id(&c), Some("a".repeat(40)));
+        assert_eq!(commit_id("../../etc"), None);
+        assert_eq!(commit_id(&format!("/{}", "a".repeat(39))), None);
+        assert_eq!(commit_id(&format!("{}\n", "a".repeat(40))), None);
     }
 
     #[test]

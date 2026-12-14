@@ -85,6 +85,15 @@ impl Inner {
             }
             return Ok(status);
         }
+        // A direct renewal that only got "ask again" (429, 5xx, a redirect) has not lost the lease:
+        // stop here without streaming or submitting, and keep the saved lease and checkpoint so the
+        // loop resumes this job after its pause instead of giving it back.
+        if strict && site::transient(status) {
+            return Err(WorkError::Unreachable(format!(
+                "the site did not renew the lease ({status}): {}",
+                said(body.as_ref(), "try again later")
+            )));
+        }
         Err(WorkError::LeaseLost(format!(
             "lease lost ({status}): {}",
             said(body.as_ref(), "request failed")

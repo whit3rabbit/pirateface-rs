@@ -24,6 +24,40 @@ pub(crate) struct Entry {
     pub kind: Kind,
     pub repo: Option<String>,
     pub nlink: u64,
+    /// Modification time (seconds, nanoseconds) when listed, before the blob is hashed.
+    pub mtime: (i64, i64),
+}
+
+/// What a blob was when the scan listed it. `apply` replaces a blob, or links onto a target, only
+/// while this still holds, so nothing changed after it was hashed is ever swapped out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Stamp {
+    pub dev: u64,
+    pub ino: u64,
+    pub size: u64,
+    pub mtime: (i64, i64),
+}
+
+impl Stamp {
+    pub fn of(m: &fs::Metadata) -> Self {
+        Stamp {
+            dev: m.dev(),
+            ino: m.ino(),
+            size: m.size(),
+            mtime: (m.mtime(), m.mtime_nsec()),
+        }
+    }
+}
+
+impl Entry {
+    pub fn stamp(&self) -> Stamp {
+        Stamp {
+            dev: self.dev,
+            ino: self.ino,
+            size: self.size,
+            mtime: self.mtime,
+        }
+    }
 }
 
 fn is_regular_file(path: &Path) -> bool {
@@ -62,6 +96,7 @@ fn stat_entry(
             dev: m.dev(),
             ino: m.ino(),
             nlink: m.nlink(),
+            mtime: (m.mtime(), m.mtime_nsec()),
             path: blob,
             kind,
             repo,

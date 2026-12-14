@@ -142,7 +142,8 @@ pub async fn send(http: &Client, api: &str, key: Option<&str>, body: &Value) {
         req = req.bearer_auth(k);
     }
     if let Ok(resp) = req.send().await {
-        let _ = resp.bytes().await;
+        // Drained only so the connection can be reused; bounded like every other site answer.
+        let _ = crate::net::read_limited(resp, 64 << 10).await;
     }
 }
 

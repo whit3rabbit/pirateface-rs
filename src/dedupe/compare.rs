@@ -5,7 +5,7 @@ use std::fs;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
-use super::candidates::{Entry, Kind, hash_candidates};
+use super::candidates::{Entry, Kind, Stamp, hash_candidates};
 use super::{Dup, Group, GroupFile};
 use crate::error::Error;
 use crate::origin::{os_error, os_error2};
@@ -14,12 +14,14 @@ use crate::util::hash::sha256_file;
 /// Per-repo blobs by content digest, in first-seen order (the report lists groups in this order).
 pub(crate) type ByDigest = Vec<(String, Vec<GroupFile>)>;
 
-/// Hash the candidates. Returns (shared: digest -> store path, by_digest for per-repo blobs).
-pub(crate) fn hash_entries(
-    entries: &[Entry],
-    errors: &mut Vec<String>,
-) -> (HashMap<String, PathBuf>, ByDigest) {
+/// Digest -> shared store path, per-repo blobs by digest, and every hashed blob's listing-time stamp.
+pub(crate) type Hashed = (HashMap<String, PathBuf>, ByDigest, HashMap<PathBuf, Stamp>);
+
+/// Hash the candidates. The stamp is the one taken when the blob was listed, before it was read, so a
+/// blob that changes while or after it is hashed no longer matches it at apply time.
+pub(crate) fn hash_entries(entries: &[Entry], errors: &mut Vec<String>) -> Hashed {
     let mut shared = HashMap::new();
+    let mut stamps = HashMap::new();
     let mut by_digest: ByDigest = Vec::new();
     let mut index: HashMap<String, usize> = HashMap::new();
     for e in hash_candidates(entries) {
@@ -35,6 +37,7 @@ pub(crate) fn hash_entries(
                 continue;
             }
         };
+        stamps.insert(e.path.clone(), e.stamp());
         if e.kind == Kind::Shared {
             shared.insert(digest, e.path.clone());
             continue;
@@ -53,7 +56,7 @@ pub(crate) fn hash_entries(
             }
         }
     }
-    (shared, by_digest)
+    (shared, by_digest, stamps)
 }
 
 /// Same inode on the same device. Any stat failure is "not the same".
@@ -115,9 +118,15 @@ pub(crate) fn find_duplicates(
     (dups, groups)
 }
 
-/// Replace `blob` with a hardlink to `target`: link to a temp name beside it, check the blob did not
-/// change meanwhile (inode, size, mtime), then rename over it. Each refusal goes through `skip`.
-pub(crate) fn link_to(target: &Path, blob: &Path, skip: &mut dyn FnMut(String)) -> bool {
+/// Replace `blob` with a hardlink to `target`: both must still be what the scan hashed (`stamps`), the
+/// blob must still have no other link, and the temp name beside it must be free. Link to the temp name,
+/// check the blob did not change meanwhile, then rename over it. Each refusal goes through `skip`.
+pub(crate) fn link_to(
+    target: &Path,
+    blob: &Path,
+    stamps: &HashMap<PathBuf, Stamp>,
+    skip: &mut dyn FnMut(String),
+) -> bool {
     if same_file(target, blob) {
         return true;
     }
@@ -125,28 +134,50 @@ pub(crate) fn link_to(target: &Path, blob: &Path, skip: &mut dyn FnMut(String)) 
         skip(format!("skip {}: {why}", blob.display()));
         false
     };
-    let before = match fs::metadata(blob) {
+    let (Some(want_target), Some(want_blob)) = (stamps.get(target), stamps.get(blob)) else {
+        return fail("not hashed by this scan".into());
+    };
+    match fs::metadata(target) {
+        Ok(m) if Stamp::of(&m) == *want_target => {}
+        Ok(_) => return fail(format!("{} changed since the scan", target.display())),
+        Err(e) => return fail(os_error(&e, target)),
+    }
+    // symlink_metadata: a blob swapped for a symlink since the scan is not the file that was hashed.
+    let before = match fs::symlink_metadata(blob) {
         Ok(m) => m,
         Err(e) => return fail(os_error(&e, blob)),
     };
+    if !before.file_type().is_file() || Stamp::of(&before) != *want_blob {
+        return fail("changed since the scan".into());
+    }
+    if before.nlink() > 1 {
+        return fail("another hardlink now keeps it (pinned)".into());
+    }
     let mut tmp_name = blob.file_name().unwrap_or_default().to_os_string();
     tmp_name.push(".dedupe-tmp");
     let tmp = blob.with_file_name(tmp_name);
-    let _ = fs::remove_file(&tmp);
+    // Never remove a file this run did not create: a leftover temp name is reported, not deleted.
+    if fs::symlink_metadata(&tmp).is_ok() {
+        return fail(format!(
+            "{} is in the way; remove it and run again",
+            tmp.display()
+        ));
+    }
     if let Err(e) = fs::hard_link(target, &tmp) {
         return fail(os_error2(&e, target, &tmp));
     }
-    let after = match fs::metadata(blob) {
-        Ok(m) => m,
-        Err(e) => {
-            let _ = fs::remove_file(&tmp);
-            return fail(os_error(&e, blob));
+    // The temp name is the target's inode: checking it, not the target path, covers a target swapped
+    // between the check above and the link.
+    let checked = (fs::symlink_metadata(blob), fs::symlink_metadata(&tmp));
+    let ok = match checked {
+        (Ok(after), Ok(linked)) => {
+            Stamp::of(&after) == Stamp::of(&before)
+                && after.nlink() <= 1
+                && Stamp::of(&linked) == *want_target
         }
+        _ => false,
     };
-    let changed = after.ino() != before.ino()
-        || after.size() != before.size()
-        || (after.mtime(), after.mtime_nsec()) != (before.mtime(), before.mtime_nsec());
-    if changed {
+    if !ok {
         let _ = fs::remove_file(&tmp);
         return fail("file changed during dedupe".into());
     }
