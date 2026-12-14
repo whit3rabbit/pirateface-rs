@@ -1,0 +1,30 @@
+[package]
+name = "pirateface-node"
+version = "0.2.0"
+edition = "2024"
+rust-version = "1.100"
+license = "MIT"
+publish = false
+description = "Node.js / TypeScript bindings for pirateface (napi-rs)"
+
+[lib]
+name = "pirateface_node"
+crate-type = ["cdylib"]
+
+[features]
+default = ["torrent"]
+torrent = ["pirateface-bindings-shared/torrent"]
+
+[dependencies]
+pirateface-bindings-shared = { path = "../shared", default-features = false }
+# tokio_rt: async methods return Promises. dyn-symbols (a default) is what lets Windows load the addon.
+napi = { version = "3.17", features = ["tokio_rt"] }
+napi-derive = "3.8"
+
+[build-dependencies]
+napi-build = "2.7"
+
+[lints.clippy]
+dbg_macro = "warn"
+todo = "warn"
+unwrap_used = "warn"

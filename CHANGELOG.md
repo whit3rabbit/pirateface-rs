@@ -11,12 +11,26 @@ binaries are `pf` and `pirateface`.
 
 ### Added
 
+- The swarm finds peers with pf's own DHT client (BEP 5 `get_peers`, IPv4, read-only) instead of
+  librqbit's, which stopped for the whole run on the first "host unreachable" reply outside Windows.
+  Magnets and bare infohashes then found no peers, and listed downloads waited out the stall timeout
+  before falling back. A magnet's file list is retried with a fresh lookup until `PF_METADATA_TIMEOUT`.
+- `scripts/live-smoke.sh`: a manual run of the read-only commands against the live site on the smallest
+  seeded model, logging time and peak memory per step. Not part of CI.
+
+- Bindings for other languages, built from one shared layer (`bindings/`): Swift, Kotlin and Python
+  through UniFFI, Node/TypeScript through napi-rs, and a C ABI with a generated header. They cover
+  plan, download, get, lookup and cancel, with progress events and stable error codes. Not published
+  to crates.io; the `pirateface-rs` crate is unchanged.
 - `pf download`: a repo, single files, a revision, `--local-dir`, or any magnet or infohash. Each file
   comes from the swarm, then the Pirate Face web seed, then Hugging Face (`--hf-first` reverses it),
   and is checked against Hugging Face's fingerprint before it is placed in the Hugging Face cache.
 - Fallbacks when Hugging Face is down (the site's listing) or both are down (the cached magnet index).
 - `pf index [--sync|--add]` for the cached magnet index, and `pf find-model` to find which listed models
   hold a local file.
+- `index::summary` (a model count) and `index::load_one` (one repo) answer from the cached index
+  without holding every model: `index::load` needs over 100 MB for a full index. `pf index` and the
+  outage fallback of `pf download` use them.
 - `pf seed`: seed a listed model, or package, submit and seed one that is not listed, through
   Transmission, qBittorrent or spill. Modes: `--hf-cache`, `--from-cache` (Hugging Face cache, Ollama
   store, `--comfyui DIR`), `--update-per-file`, `--upgrade [REPO | --mine]` and `--update-trackers`.
@@ -82,6 +96,20 @@ binaries are `pf` and `pirateface`.
   deletes an existing `.dedupe-tmp` file.
 - Smart-seed: evicting a partly downloaded file frees the bytes it was counted as (its size on disk), and
   the heartbeat's response is read with a size limit.
+- `pf download` fetches 8 files at a time by default, as the Python client does (`--max-workers` still
+  sets it). Library callers that leave `Request::concurrency` at 0 also get 8 (it was 1); the default is
+  `download::DEFAULT_CONCURRENCY`.
+- `pf download`: `pirateface/` repos are asked of Pirate Face first, so Hugging Face is never asked about
+  one Pirate Face has.
+- `pf download`: when the site's .torrent for a listed repo is missing or cannot be read, the file list
+  comes from peers through the magnet (within `PF_METADATA_TIMEOUT`) instead of dropping the swarm.
+- Swarm stall timers (`pf download`, smart-seed's stall and 20 KiB/s checks) count bytes received from
+  peers, not only verified pieces, so a slow swarm with large pieces is no longer called stalled. At most
+  256 MiB received without a verified piece counts, so bad data cannot keep a fetch alive.
+- `pf restore` finds `.TORRENT` (any case) in folders, and an answer it cannot read counts as one failed
+  file instead of stopping the batch. `restore::Outcome` gains `Unreadable` and `Unexpected`.
+- `pf seed`: the v1-only partial-folder warning ends with the `pf seed --upgrade REPO` hint.
+- `--budget` accepts a space between number and unit (`200 G`).
 
 ## 0.1.0
 

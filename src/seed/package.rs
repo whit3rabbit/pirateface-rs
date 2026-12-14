@@ -82,7 +82,7 @@ pub fn link(target: &Path, dest: &Path) -> Result<()> {
 }
 
 /// Remove links an earlier run left under `dest`, and the folders that empties. Real files stay, and a
-/// linked folder is never walked or removed.
+/// linked folder is never walked: the link is removed, what it points to is untouched.
 pub fn clear_links(dest: &Path) {
     if !dest.is_dir() || is_link(dest) {
         return;
@@ -94,8 +94,11 @@ pub fn clear_links(dest: &Path) {
         for e in entries.flatten() {
             let p = e.path();
             match e.file_type() {
+                // Every link goes, folder links too (Python keeps those): a kept folder link would
+                // let the next `link()` write through it, outside the seed folder. Only the link is
+                // removed, never what it points to; Windows removes a folder link with remove_dir.
                 Ok(t) if t.is_symlink() => {
-                    let _ = std::fs::remove_file(&p);
+                    let _ = std::fs::remove_file(&p).or_else(|_| std::fs::remove_dir(&p));
                 }
                 Ok(t) if t.is_dir() => {
                     walk(&p, dirs);

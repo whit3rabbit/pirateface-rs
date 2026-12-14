@@ -9,7 +9,7 @@ readme = "README.md"
 repository = "https://github.com/whit3rabbit/pirateface-rs"
 keywords = ["huggingface", "bittorrent", "models", "download", "torrent"]
 categories = ["command-line-utilities", "network-programming"]
-exclude = ["/.github", "/scripts", "/tests/fixtures/large"]
+exclude = ["/.github", "/scripts", "/tests/fixtures/large", "/bindings"]
 
 # docs.rs shows every feature, including the `blocking` client.
 [package.metadata.docs.rs]
@@ -23,6 +23,11 @@ torrent = ["dep:librqbit"]
 cli = ["dep:clap", "dep:anyhow", "dep:tracing-subscriber", "dep:indicatif", "dep:rpassword"]
 # Synchronous facade over a private tokio runtime.
 blocking = []
+
+# Language bindings live in their own crates (they need unsafe FFI code, forbidden here) and are never
+# published to crates.io. Plain `cargo` commands at the root still act on this crate only.
+[workspace]
+members = [".", "bindings/shared", "bindings/uniffi", "bindings/node", "bindings/c"]
 
 # Imported as `pirateface`, whatever the package is called.
 [lib]

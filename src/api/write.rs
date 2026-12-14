@@ -19,6 +19,24 @@ impl SiteClient {
         timeout: u64,
         content_type: &str,
     ) -> Result<(u16, Value)> {
+        let (status, value) = self
+            .post_parsed(key, path, body, timeout, content_type)
+            .await?;
+        let reason = status.canonical_reason().unwrap_or("error");
+        let value = value.unwrap_or_else(|| json!({ "error": reason }));
+        Ok((status.as_u16(), value))
+    }
+
+    /// `post` without the stand-in answer: None when the body is not JSON. An empty success is still
+    /// `Unreadable`.
+    async fn post_parsed(
+        &self,
+        key: &str,
+        path: &str,
+        body: Vec<u8>,
+        timeout: u64,
+        content_type: &str,
+    ) -> Result<(reqwest::StatusCode, Option<Value>)> {
         let resp = self
             .http
             .post(format!("{}{path}", self.base))
@@ -30,13 +48,11 @@ impl SiteClient {
             .await
             .map_err(|e| Error::Unreachable(format!("{} ({e})", self.base)))?;
         let status = resp.status();
-        let reason = status.canonical_reason().unwrap_or("error").to_owned();
         let bytes = read_limited(resp, 16 << 20).await.unwrap_or_default();
-        let value = serde_json::from_slice(&bytes).unwrap_or_else(|_| json!({ "error": reason }));
         if status.is_success() && bytes.is_empty() {
             return Err(Error::Unreadable("the site sent an empty answer".into()));
         }
-        Ok((status.as_u16(), value))
+        Ok((status, serde_json::from_slice(&bytes).ok()))
     }
 
     pub async fn post_json(
@@ -140,16 +156,26 @@ impl SiteClient {
             .await
     }
 
-    /// POST raw .torrent bytes to restore a listing's metadata.
+    /// POST raw .torrent bytes to restore a listing's metadata. A success whose body is not JSON is
+    /// `Unreadable` (it must not pass for a restore); an error status keeps `post`'s stand-in answer.
     pub async fn restore(&self, key: &str, data: Vec<u8>) -> Result<(u16, Value)> {
-        self.post(
-            key,
-            "/api/torrents/restore",
-            data,
-            60,
-            "application/x-bittorrent",
-        )
-        .await
+        let (status, value) = self
+            .post_parsed(
+                key,
+                "/api/torrents/restore",
+                data,
+                60,
+                "application/x-bittorrent",
+            )
+            .await?;
+        let reason = status.canonical_reason().unwrap_or("error");
+        match value {
+            Some(v) => Ok((status.as_u16(), v)),
+            None if status.is_success() => {
+                Err(Error::Unreadable("the site's answer was not JSON".into()))
+            }
+            None => Ok((status.as_u16(), json!({ "error": reason }))),
+        }
     }
 
     /// Ask Pirate Face to add a model it doesn't have yet. Best effort: every failure is ignored.

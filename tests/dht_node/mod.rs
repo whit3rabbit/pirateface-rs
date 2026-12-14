@@ -1,14 +1,14 @@
-//! In-process mock DHT nodes on 127.0.0.1 for the BEP 44 client tests. Honest nodes answer find_node,
-//! get and put as BEP 5/44 say (checking tokens, signatures and seq); the others misbehave on purpose.
+//! In-process mock DHT nodes on 127.0.0.1 for the DHT client tests. Honest nodes answer find_node,
+//! get_peers, get and put as BEP 5/44 say (checking tokens, signatures and seq); the others misbehave on purpose.
 
 #![allow(dead_code, clippy::unwrap_used)]
 
-use std::net::SocketAddr;
+use std::net::{SocketAddr, SocketAddrV4};
 use std::sync::{Arc, Mutex};
 
 use pirateface::bencode::{self, Limits, Value};
 use pirateface::dht::item;
-use pirateface::dht::krpc::{Node, encode_nodes};
+use pirateface::dht::krpc::{Node, encode_nodes, encode_peer};
 use tokio::net::UdpSocket;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -37,6 +37,8 @@ pub struct State {
     pub queries: usize,
     /// The key a forging node claims (the real one makes it a bad-signature forgery).
     pub forge_k: Option<Vec<u8>>,
+    /// Peers this node hands out for get_peers (any info hash).
+    pub swarm: Vec<SocketAddrV4>,
 }
 
 pub struct MockNode {
@@ -98,6 +100,15 @@ fn answer(id: [u8; 20], behavior: Behavior, state: &Mutex<State>, msg: &Value) -
                 }
             }
         }
+        "get_peers" => {
+            a.get("info_hash")?.as_bytes()?;
+            r.insert(b"nodes".to_vec(), Value::bytes(encode_nodes(&st.peers)));
+            r.insert(b"token".to_vec(), Value::bytes(token(&id)));
+            if !st.swarm.is_empty() {
+                let values = st.swarm.iter().map(|p| Value::bytes(encode_peer(p)));
+                r.insert(b"values".to_vec(), Value::List(values.collect()));
+            }
+        }
         "put" => {
             if a.get("token")?.as_bytes()? != token(&id) {
                 return Some(error(tid, 203, "bad token"));
@@ -136,6 +147,7 @@ impl MockNode {
             puts: 0,
             queries: 0,
             forge_k: None,
+            swarm: Vec::new(),
         }));
         let shared = state.clone();
         tokio::spawn(async move {

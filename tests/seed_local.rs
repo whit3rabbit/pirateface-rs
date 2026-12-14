@@ -269,3 +269,33 @@ fn piece_hashes_tell_which_copy_a_folder_holds() {
         1
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn clear_links_keeps_real_files_and_removes_every_link() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (seed, outside) = (tmp.path().join("seed"), tmp.path().join("outside"));
+    std::fs::create_dir_all(seed.join("sub")).unwrap();
+    std::fs::create_dir_all(&outside).unwrap();
+    std::fs::write(outside.join("w.bin"), "w").unwrap();
+    std::fs::write(seed.join("real.bin"), "r").unwrap();
+    std::os::unix::fs::symlink(outside.join("w.bin"), seed.join("sub/w.bin")).unwrap();
+    std::os::unix::fs::symlink(tmp.path().join("gone"), seed.join("dangling")).unwrap();
+    std::os::unix::fs::symlink(&outside, seed.join("dir-link")).unwrap();
+    package::clear_links(&seed);
+    // File links, a dangling one and a folder link go (a kept folder link would let the next link()
+    // write outside the seed folder); the folder they emptied goes; the targets stay.
+    assert!(seed.join("real.bin").is_file());
+    assert!(!seed.join("sub").exists());
+    assert!(std::fs::symlink_metadata(seed.join("dangling")).is_err());
+    assert!(std::fs::symlink_metadata(seed.join("dir-link")).is_err());
+    assert!(outside.join("w.bin").is_file());
+    // Linking through the old folder-link name now makes a real folder inside the seed folder.
+    package::link(&outside.join("w.bin"), &seed.join("dir-link/w.bin")).unwrap();
+    assert!(
+        !std::fs::symlink_metadata(seed.join("dir-link"))
+            .unwrap()
+            .is_symlink()
+    );
+    assert_eq!(std::fs::read_dir(&outside).unwrap().count(), 1);
+}

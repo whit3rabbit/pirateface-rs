@@ -5,37 +5,26 @@ this file covers how to change it safely.
 
 ## What this is
 
-`pirateface-rs` (imported as `pirateface`, repo github.com/whit3rabbit/pirateface-rs): one unofficial
-Rust crate with a library and two binaries (`pf`, `pirateface`), a full-parity port
-of the Python client at https://github.com/pirateface/pirateface_cli. It downloads Hugging Face models
-from Pirate Face BitTorrent seeders, verified against Hugging Face, and seeds or submits models
-through the user's own torrent client. It is published to crates.io, and turbospark uses it as a
-library (often through the `blocking` feature).
+`pirateface-rs` (imported as `pirateface`): a library and two binaries (`pf`, `pirateface`) porting
+the Python client at https://github.com/pirateface/pirateface_cli. turbospark uses the library, often
+through the `blocking` feature, so public API changes have a downstream caller.
 
 The Python client is the reference for behavior: messages, exit codes, site API calls, refusal
 rules. When porting or fixing a command, read the matching Python module first and keep the same
-behavior unless there is a stated reason not to. Known deliberate differences:
+behavior unless there is a stated reason not to. README "Differences from the Python client" lists
+the deliberate differences (parity target: upstream `3470e25`). Don't "fix" them back to Python, and
+add any new one there. Reasons the README leaves out:
 
-- `pf submit` does not add per-file swarms; only `pf seed` does (`Seeder::per_file`).
-- librqbit joins hybrid torrents by their v1 infohash; v2-only swarms run only in external clients
-  (qBittorrent or spill). Smart-seed skips v2-only plan entries with a message.
-- Site-provided paths are checked (`util/paths.rs`) before use everywhere, including `pf work` jobs
-  and `pf keep` file lists; Python trusts some of them.
-- Smart-seed re-adds held torrents after a restart and removes a torrent from the session before
-  evicting its files.
-- `pf keep` uses its own KRPC client (`src/dht/`, IPv4, read-only nodes) because librqbit has no BEP 44.
-- `pf dedupe` is Unix-only (no inode or link-count API on stable Windows without new dependencies).
-- Commit ids (HF `sha`, site `revision`, ref files) must be 40 hex before use (`patterns::commit_id`);
-  `pf work` repo ids and library `Request.repo` must pass `is_repo`.
-- Control characters in file names are refused on every OS; remote text is printed through
-  `util::text::printable`. The seed skip list (`seed/package.rs`) is wider than Python's.
-
-The README section "Differences from the Python client" is the user-facing list; keep both in step.
-Every Python command and flag is ported (parity target: upstream `3470e25`).
+- `pf keep` has its own KRPC client (`src/dht/`, IPv4, read-only nodes) because librqbit has no BEP 44.
+  The swarm uses it too (`swarm/peers.rs`): librqbit-dht 9.1.0 shuts down on the first UDP receive
+  error outside Windows (an ICMP "unreachable", common behind VPNs), and librqbit takes extra peers
+  only when a torrent is added. Re-check both before turning librqbit's DHT back on.
+- `pf dedupe` is Unix-only: stable Windows has no inode or link-count API without new dependencies.
+- Smart-seed removes a torrent from the session before evicting its files.
 
 ## Commands
 
-Run all of these before calling a change done (CI runs the same set):
+Run all of these before calling a change done:
 
 ```bash
 cargo fmt --all --check
@@ -47,50 +36,57 @@ scripts/check-lines.sh
 cargo deny check
 ```
 
-CI sets `RUSTFLAGS=-D warnings`, so a warning anywhere is a failure. MSRV is 1.100 (current stable
-when it was set). Raising it also turns on clippy lints for newer features, so
-expect clippy fixes with any bump. CI checks it with `cargo +1.100 check --all-features`.
+For a change under `bindings/` (or to a type they mirror, such as `Event`, `Outcome`, `Plan`, `Error`):
+
+```bash
+cargo test --workspace
+scripts/gen-c-header.sh --check
+bindings/c/tests/run-smoke.sh
+PROFILE=debug ARCHS=arm64 scripts/build-xcframework.sh && (cd bindings/swift && swift test)
+scripts/build-python.sh develop && pytest bindings/python/tests   # inside a virtualenv with maturin
+(cd bindings/node && npm install && npm run build:debug && npm test)
+```
+
+CI runs these with `RUSTFLAGS=-D warnings` (a warning anywhere fails), plus `cargo package --locked`,
+a `pf <cmd> --help` smoke run and an MSRV job. MSRV is 1.100: check it with
+`cargo +1.100 check --all-features`. Raising it enables newer clippy lints, so expect fixes.
 
 ## Layout
 
 | Path | What lives there |
 | --- | --- |
 | `src/config.rs` | `Config::from_env()`: site, HF and swarm settings, plus the `Env` lookup every environment reader takes. Client and account variables are read where they are used; `docs/ENV.md` lists every one |
-| `src/error.rs` | The crate's `Error` enum; the CLI maps variants to exit codes (`cli/ask.rs`) |
-| `src/util/` | Atomic writes, hashing, path safety, shared regexes, size parsing |
-| `src/bencode/`, `src/torrent/` | Bencode, .torrent parsing, magnets, the hybrid v1+v2 builder |
-| `src/api/` | Pirate Face site client (read and write endpoints, listing types) |
-| `src/hf/` | Minimal Hugging Face client and HF cache layout |
-| `src/swarm/` | librqbit session (feature `torrent`) |
-| `src/download/` | The download orchestrator: swarm, web seed, Hugging Face, verify, place |
-| `src/index/` | Cached magnet index: shards, sync, `index --add` |
-| `src/clients/` | Transmission, qBittorrent and spill clients; `Client` wraps them |
-| `src/seed/` | `pf seed` and `pf submit`; `per_file/`, `upgrade.rs`, `hf_cache.rs`, `from_cache/` |
-| `src/account.rs`, `src/prompt.rs` | API key storage and the `Ask` prompt abstraction |
-| `src/restore.rs` | `pf restore` |
-| `src/work/` | `pf work`: lease loop, streamed Hugging Face source, resumable hashing, checkpoints |
-| `src/fleet/` | Smart Seeding (`pf smart-seed`, `pf seed --budget`; feature `torrent`) |
-| `src/keep/`, `src/dht/` | `pf keep` and its KRPC / BEP 44 client |
-| `src/dedupe/`, `src/origin/` | `pf dedupe` and `pf origin` |
+| `src/error.rs` | The crate's `Error` enum. The CLI maps variants to exit codes (`cli/ask.rs`) |
+| `src/util/` | Atomic writes, hashing, path safety, shared regexes (`patterns.rs`), size parsing |
+| `src/swarm/`, `src/fleet/` | librqbit session and Smart Seeding (feature `torrent`) |
 | `src/blocking.rs` | Sync facade (feature `blocking`) |
-| `src/cli/` | clap definitions and command wiring (feature `cli`); keep logic in the library |
-| `tests/` | Integration tests; `tests/common/mod.rs` builds a `Config` aimed at mock servers |
+| `src/cli/` | clap definitions and command wiring (feature `cli`). Keep logic in the library |
+| `bindings/` | Workspace crates for other languages (`shared`, `uniffi`, `node`, `c`). See `bindings/README.md` |
+| `tests/` | Integration tests. `tests/common/mod.rs` builds a `Config` aimed at mock servers |
 
 ## Rules
 
 - **Files stay under 400 lines.** `scripts/check-lines.sh` checks `src/` and `tests/`. Split a module
   before it reaches the limit; don't compress code to fit.
-- **No unsafe.** `unsafe_code = "forbid"` is set in `Cargo.toml`. No shelling out to other programs.
+- **No shelling out** to other programs. (`unsafe` is already forbidden in `Cargo.toml`.)
 - **No `unwrap()` outside tests** (clippy `unwrap_used`). Return an `Error` with a message that says
   what failed and what to do.
 - **Feature gates.** The library must build without `cli` and without `torrent`. Code that needs
   librqbit goes behind `#[cfg(feature = "torrent")]`; clap, indicatif and rpassword only in `src/cli/`.
 - **Dependencies.** Ask before adding or upgrading one. New ones must pass `cargo deny` (licence
   allowlist in `deny.toml`).
-- **Comments explain why**, not what. Match the existing tone in user-facing messages: short, plain,
-  and saying what to do next.
+- **User-facing messages** are short, plain, and say what to do next. Match the existing tone.
 - **Output.** `pf download` prints only result paths on stdout; progress and notes go to stderr. The
   seed and submit commands follow the Python client's output.
+
+### Bindings
+
+- Mapping to plain data lives once, in `bindings/shared`. The other binding crates only mirror its types
+  for their language; a new field goes in `shared` first, then in all three.
+- Bindings expose download-side calls only. Commands that send data to the site stay CLI-only.
+- `unsafe` is allowed only in `bindings/uniffi`, `bindings/node` and `bindings/c`. Every C entry point
+  runs inside `guard` (no panic crosses `extern "C"`), with a `// SAFETY:` note per block.
+- Error codes (`bindings/shared/src/error.rs`) are a public contract: add codes, never rename them.
 
 ## Security invariants
 
@@ -101,7 +97,12 @@ Don't weaken these without an explicit decision from the maintainer:
 - Every byte from the swarm or a web seed is hashed and checked before it is placed. A mismatch is
   discarded, never kept.
 - Torrent paths are validated before any piece is requested (`util/paths.rs`): no `..`, absolute paths,
-  backslashes, Windows reserved names, case collisions or symlinks.
+  backslashes, Windows reserved names, case collisions or symlinks. Site-provided paths (`pf work`
+  jobs, `pf keep` file lists) go through the same checks.
+- Commit ids (HF `sha`, site `revision`, ref files) must be 40 hex before use (`patterns::commit_id`).
+  `pf work` repo ids and library `Request.repo` must pass `is_repo`.
+- File names with control characters are refused on every OS. Remote text is printed through
+  `util::text::printable`.
 - Inputs are bounded: .torrent size, bencode depth, JSON body size. Web seeds are limited to
   pirateface.co or the `PF_API` host.
 - Writes go through `util/atomic.rs` (temp file in the same folder, fsync, rename). The key file is
@@ -129,6 +130,9 @@ Don't weaken these without an explicit decision from the maintainer:
   that takes a `config::Env` (the public function passes `config::process_env`), and unit tests pass
   `config::test_env(&[...])`. End to end, run `CARGO_BIN_EXE_pf` with `env_clear()` as
   `tests/env_cli.rs` does. A new variable also gets a row in `docs/ENV.md` and a test.
+- Live smoke run (manual, never in CI): `scripts/live-smoke.sh` picks the smallest seeded model
+  (`examples/smoke_pick.rs`), runs the read-only commands isolated, and writes time, peak RSS and
+  logs per step to `target/live-smoke/<stamp>/`. Keep it free of anything that writes to the site.
 - Never run a command that POSTs to the live site (submit, restore, upgrade, index --add with a key)
   without the maintainer asking for it. `pf submit --dry-run` sends nothing.
 - When behavior follows the Python client, a test should pin the same result (paths skipped, messages
@@ -142,5 +146,7 @@ Don't weaken these without an explicit decision from the maintainer:
 - The crate version tracks the site's minimum client version (`/api/cli` `minVersion`); bump it only
   on request.
 - A pushed `vX.Y.Z` tag publishes to crates.io (`.github/workflows/release.yml`), and a published
-  version cannot be replaced. Never create or push tags unless asked. Before tagging, run
-  `cargo publish --dry-run --locked`.
+  version cannot be replaced. Never create or push tags unless asked. **Read
+  [docs/RELEASE.md](docs/RELEASE.md) before bumping the version, tagging or making a GitHub release**:
+  it covers the crate, README, CHANGELOG and CI updates, the checks (including
+  `cargo publish --dry-run --locked`) and the GitHub release.

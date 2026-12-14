@@ -1,0 +1,110 @@
+//! Settings a binding caller may change on top of `Config::from_env()`.
+//!
+//! The Pirate Face API and Hugging Face endpoint are deliberately not here: they decide where the key
+//! and the HF token are sent, so they come only from the environment (`PF_API`, `HF_ENDPOINT`).
+
+use std::path::PathBuf;
+use std::time::Duration;
+
+use pirateface::Config;
+use serde::Deserialize;
+
+use crate::error::{BindError, BindResult};
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default, deny_unknown_fields, rename_all = "camelCase")]
+pub struct ClientOptions {
+    /// Hugging Face token; unset keeps `HF_TOKEN` / the token file.
+    pub hf_token: Option<String>,
+    /// Hugging Face hub cache folder.
+    pub hf_cache: Option<String>,
+    /// Pirate Face's own cache folder.
+    pub cache_dir: Option<String>,
+    /// Try Hugging Face first, the swarm only when it fails.
+    pub hf_first: Option<bool>,
+    /// Use the in-process BitTorrent engine.
+    pub use_swarm: Option<bool>,
+    /// Skip Pirate Face entirely: plain Hugging Face downloads.
+    pub disabled: Option<bool>,
+    /// Share (almost) nothing while downloading.
+    pub no_upload: Option<bool>,
+    /// Swarm upload cap in bytes per second, 0 = unlimited.
+    pub upload_rate: Option<u32>,
+    /// Swarm download cap in bytes per second, 0 = unlimited.
+    pub download_rate: Option<u32>,
+    /// Seconds without bytes before a source counts as stalled.
+    pub stall_timeout_secs: Option<f64>,
+    /// Seconds a magnet may wait for its file list.
+    pub metadata_timeout_secs: Option<f64>,
+}
+
+fn secs(name: &str, v: f64) -> BindResult<Duration> {
+    if v.is_finite() && v >= 0.0 {
+        Ok(Duration::from_secs_f64(v))
+    } else {
+        Err(BindError::invalid(format!(
+            "{name}: use a number of seconds, 0 or more"
+        )))
+    }
+}
+
+fn folder(name: &str, v: &str) -> BindResult<PathBuf> {
+    if v.trim().is_empty() {
+        return Err(BindError::invalid(format!("{name}: give a folder path")));
+    }
+    Ok(PathBuf::from(v))
+}
+
+impl ClientOptions {
+    /// Parse the JSON form the C binding takes. Unknown keys are refused, so a typo is not ignored.
+    pub fn from_json(text: &str) -> BindResult<Self> {
+        if text.trim().is_empty() {
+            return Ok(Self::default());
+        }
+        serde_json::from_str(text).map_err(|e| BindError::invalid(format!("options: {e}")))
+    }
+
+    pub fn apply(&self, c: &mut Config) -> BindResult<()> {
+        if let Some(t) = &self.hf_token {
+            let t = t.trim();
+            c.hf_token = (!t.is_empty()).then(|| t.to_owned());
+        }
+        if let Some(v) = &self.hf_cache {
+            c.hf_cache = folder("hfCache", v)?;
+        }
+        if let Some(v) = &self.cache_dir {
+            c.cache_dir = folder("cacheDir", v)?;
+        }
+        if let Some(v) = self.hf_first {
+            c.hf_first = v;
+        }
+        if let Some(v) = self.use_swarm {
+            c.use_swarm = v;
+        }
+        if let Some(v) = self.disabled {
+            c.disabled = v;
+        }
+        if let Some(v) = self.no_upload {
+            c.no_upload = v;
+        }
+        if let Some(v) = self.upload_rate {
+            c.upload_rate = v;
+        }
+        if let Some(v) = self.download_rate {
+            c.download_rate = v;
+        }
+        if let Some(v) = self.stall_timeout_secs {
+            c.stall_timeout = secs("stallTimeoutSecs", v)?;
+        }
+        if let Some(v) = self.metadata_timeout_secs {
+            c.metadata_timeout = secs("metadataTimeoutSecs", v)?;
+        }
+        // Same rule as PF_NO_UPLOAD with PF_MAX_UPLOAD_RATE.
+        if c.no_upload && c.upload_rate > 0 {
+            return Err(BindError::invalid(
+                "noUpload can't be combined with an upload rate",
+            ));
+        }
+        Ok(())
+    }
+}

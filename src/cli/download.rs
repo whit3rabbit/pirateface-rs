@@ -45,7 +45,7 @@ pub struct Args {
     #[arg(long, value_name = "PATH")]
     save_torrent: Option<PathBuf>,
     /// Files downloaded at once.
-    #[arg(long, default_value_t = 4, value_parser = clap::value_parser!(u16).range(1..=32))]
+    #[arg(long, default_value_t = 8, value_parser = clap::value_parser!(u16).range(1..=32))]
     max_workers: u16,
     /// No progress output.
     #[arg(long, short)]

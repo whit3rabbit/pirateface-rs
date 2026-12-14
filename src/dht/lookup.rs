@@ -1,6 +1,6 @@
-//! The iterative lookup toward a mutable item's target: ask the closest known nodes, learn closer ones
-//! from their answers, stop once the closest have all answered (or failed), the query budget is spent,
-//! or time is up.
+//! The iterative lookup toward a target (a mutable item's, or a torrent's info hash): ask the closest
+//! known nodes, learn closer ones from their answers, stop once the closest have all answered (or
+//! failed), the query budget is spent, enough peers are known, or time is up.
 
 use std::collections::{HashMap, HashSet};
 use std::net::SocketAddr;
@@ -22,6 +22,8 @@ const MAX_CANDIDATES: usize = 128;
 const MAX_QUERIES: usize = 256;
 /// Addresses remembered so none is asked twice.
 const MAX_SEEN: usize = 4096;
+/// Peers a get_peers lookup collects before it stops early.
+pub const MAX_PEERS: usize = 200;
 
 /// A mutable item whose signature checked out.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -40,6 +42,8 @@ pub struct Lookup {
     pub max_seq: Option<i64>,
     /// Nodes that answered with a write token, closest first.
     pub(super) stores: Vec<(Node, Vec<u8>)>,
+    /// get_peers: distinct peers, in the order they were heard of.
+    pub(super) peers: Vec<SocketAddr>,
 }
 
 impl Lookup {
@@ -75,10 +79,21 @@ struct Pending {
     router: bool,
 }
 
+/// What a walk asks each node for.
+#[derive(Clone, Copy)]
+enum Goal<'a> {
+    /// BEP 44 `get`: a mutable item signed by this key, under this salt.
+    Item {
+        public_key: &'a [u8; 32],
+        salt: &'a [u8],
+    },
+    /// BEP 5 `get_peers`: peers of the info hash (the target).
+    Peers,
+}
+
 struct Walk<'a> {
     target: [u8; 20],
-    public_key: &'a [u8; 32],
-    salt: &'a [u8],
+    goal: Goal<'a>,
     allow_local: bool,
     cands: Vec<Cand>,
     seen: HashSet<SocketAddr>,
@@ -139,11 +154,24 @@ impl Walk<'_> {
             c.state = State::Answered;
             c.token = a.token;
         }
+        let Goal::Item { public_key, salt } = self.goal else {
+            // A peer is dialed by the engine, so the same address rules as for nodes apply.
+            for peer in a.values {
+                let seen = self.found.peers.contains(&peer);
+                if krpc::routable(&peer, self.allow_local)
+                    && !seen
+                    && self.found.peers.len() < MAX_PEERS
+                {
+                    self.found.peers.push(peer);
+                }
+            }
+            return;
+        };
         let (Some(k), Some(seq), Some(sig), Some(v)) = (a.k, a.seq, a.sig, a.v) else {
             return;
         };
         let encoded = bencode::encode(&v);
-        if k != *self.public_key || !item::verify(&k, self.salt, seq, &encoded, &sig) {
+        if k != *public_key || !item::verify(&k, salt, seq, &encoded, &sig) {
             return;
         }
         self.found.max_seq = Some(self.found.max_seq.map_or(seq, |m| m.max(seq)));
@@ -186,11 +214,26 @@ impl Dht {
         salt: &[u8],
         timeout: Duration,
     ) -> Lookup {
+        let target = item::target(public_key, salt);
+        self.walk(target, Goal::Item { public_key, salt }, timeout)
+            .await
+    }
+
+    /// Peers of a torrent (v1 info hash) within `timeout`, at most `MAX_PEERS`, public addresses only
+    /// (unless the routers are local). Read-only: nothing is announced. Never fails: none found is empty.
+    pub async fn get_peers(&self, info_hash: &[u8; 20], timeout: Duration) -> Vec<SocketAddr> {
+        self.walk(*info_hash, Goal::Peers, timeout).await.peers
+    }
+
+    async fn walk(&self, target: [u8; 20], goal: Goal<'_>, timeout: Duration) -> Lookup {
         let deadline = Instant::now() + timeout;
+        let (method, key) = match goal {
+            Goal::Item { .. } => ("get", "target"),
+            Goal::Peers => ("get_peers", "info_hash"),
+        };
         let mut walk = Walk {
-            target: item::target(public_key, salt),
-            public_key,
-            salt,
+            target,
+            goal,
             allow_local: self.allow_local,
             cands: Vec::new(),
             seen: self.bootstrap.iter().copied().collect(),
@@ -224,9 +267,9 @@ impl Dht {
                 let tid = self.next_tid();
                 let args = krpc::args([
                     ("id", Value::bytes(self.id)),
-                    ("target", Value::bytes(walk.target)),
+                    (key, Value::bytes(walk.target)),
                 ]);
-                self.send(addr, &krpc::query(&tid, "get", args)).await;
+                self.send(addr, &krpc::query(&tid, method, args)).await;
                 pending.insert(
                     tid,
                     Pending {
@@ -237,7 +280,8 @@ impl Dht {
                 );
                 queries += 1;
             }
-            if pending.is_empty() || Instant::now() >= deadline {
+            let enough = walk.found.peers.len() >= MAX_PEERS;
+            if pending.is_empty() || enough || Instant::now() >= deadline {
                 break;
             }
             let wake = pending

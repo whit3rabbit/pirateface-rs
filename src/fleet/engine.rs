@@ -234,6 +234,7 @@ impl LiveEngine {
                             .into_owned(),
                     ),
                     trackers: Some(trackers),
+                    initial_peers: swarm.dht_peers(&meta.info_hash_v1).await,
                     ..AddTorrentOptions::default()
                 };
                 let resp = swarm

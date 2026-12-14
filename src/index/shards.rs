@@ -122,26 +122,43 @@ pub fn magnet_for(infohash: &str, pairs: &[(String, String)], ws_url: &str) -> S
     format!("magnet:?{}", parts.join("&"))
 }
 
-/// A file's lines: empty when missing, None when it exists but cannot be read (never read as empty:
-/// that would apply a build without its removals).
-fn lines(path: &Path) -> Option<Vec<String>> {
+/// A file's bytes: empty when missing, None when it exists but cannot be read (never read as empty:
+/// that would apply a build without its removals). Callers walk the lines in place: copying each
+/// line out doubled the memory of a shard that can be tens of MB.
+fn read(path: &Path) -> Option<Vec<u8>> {
     match std::fs::read(path) {
-        Ok(data) => Some(
-            String::from_utf8_lossy(&data)
-                .lines()
-                .map(str::to_owned)
-                .collect(),
-        ),
+        Ok(data) => Some(data),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(Vec::new()),
         Err(_) => None,
     }
 }
 
+/// A shard's bytes into `buf`, left empty when it is missing or cannot be read. One buffer serves
+/// every shard: a fresh one each kept the freed ones resident (macOS), a shard's size per build.
+fn read_into(path: &Path, buf: &mut Vec<u8>) {
+    use std::io::Read;
+    buf.clear();
+    let whole = std::fs::File::open(path).and_then(|mut f| f.read_to_end(buf));
+    if whole.is_err() {
+        buf.clear(); // never half a shard: "the last line wins" needs all of it
+    }
+}
+
+/// A v1 infohash as bytes: a third of the hex string, and no allocation per model.
+type Hash = [u8; 20];
+
+fn hash_bytes(hex40: &str) -> Option<Hash> {
+    let mut out = [0u8; 20];
+    hex::decode_to_slice(hex40, &mut out).ok()?;
+    Some(out)
+}
+
 /// The infohashes a removals file names, or None when any non-blank line is not exactly 40 hex:
 /// searching lines for a hex run would shift the window and quietly miss a removal.
-fn removed_hashes(path: &Path) -> Option<HashSet<String>> {
+fn removed_hashes(path: &Path) -> Option<HashSet<Hash>> {
+    let data = read(path)?;
     let mut found = HashSet::new();
-    for line in lines(path)? {
+    for line in String::from_utf8_lossy(&data).lines() {
         let text = line.trim();
         if text.is_empty() {
             continue;
@@ -149,7 +166,7 @@ fn removed_hashes(path: &Path) -> Option<HashSet<String>> {
         if !is_hex(text, 40) {
             return None;
         }
-        found.insert(text.to_ascii_lowercase());
+        found.insert(hash_bytes(text)?);
     }
     Some(found)
 }
@@ -167,49 +184,123 @@ pub fn dates(dir: &Path) -> Vec<String> {
     found.into_iter().collect()
 }
 
+/// One validated shard line, before anything is kept from it.
+struct Line<'a> {
+    date: &'a str,
+    infohash: String,
+    commit: Option<String>,
+    pairs: &'a [(String, String)],
+    ws: &'a str,
+}
+
+struct Walked<V> {
+    found: BTreeMap<String, (Hash, V)>,
+    broken: bool,
+    build: Option<String>,
+}
+
 /// Walk every build in date order, applying each date's removals right after its shard, so a model
-/// dropped and re-added later stays listed. Within one shard the last line wins.
-pub fn parse(dir: &Path, hosts: &BTreeSet<String>) -> Parsed {
+/// dropped and re-added later stays listed. Within one shard the last line wins. Only repos `want`
+/// names are kept, as whatever `make` builds: a full Entry is about 0.5 KB, so the callers that need
+/// a count or one repo keep far less (the full map of a 140k-model index is over 100 MB).
+fn walk<V>(
+    dir: &Path,
+    hosts: &BTreeSet<String>,
+    want: impl Fn(&str) -> bool,
+    make: impl Fn(Line<'_>) -> V,
+) -> Walked<V> {
     let all = dates(dir);
-    let mut found: BTreeMap<String, Entry> = BTreeMap::new();
+    let build = all.last().cloned();
+    let mut found: BTreeMap<String, (Hash, V)> = BTreeMap::new();
+    let mut data = Vec::new();
     for date in &all {
         let Some(gone) = removed_hashes(&dir.join(format!("removed-{date}.txt"))) else {
-            return Parsed {
+            return Walked {
+                found: BTreeMap::new(),
                 broken: true,
-                build: all.last().cloned(),
-                ..Parsed::default()
+                build,
             };
         };
         // An unreadable shard only costs that build's additions (the safe direction).
-        for line in lines(&dir.join(format!("{date}.txt"))).unwrap_or_default() {
-            let magnet = line.trim();
-            let Some((_, query)) = magnet.split_once('?') else {
+        read_into(&dir.join(format!("{date}.txt")), &mut data);
+        for line in String::from_utf8_lossy(&data).lines() {
+            let Some((_, query)) = line.trim().split_once('?') else {
                 continue;
             };
             let pairs = query_pairs(query);
             let Some((repo, commit, ws)) = web_seed_from(&pairs, hosts) else {
                 continue;
             };
+            if !want(&repo) {
+                continue;
+            }
             let Some(infohash) = infohash_from(&pairs) else {
                 continue;
             };
-            let magnet = magnet_for(&infohash, &pairs, &ws);
-            let build = date.clone();
-            found.insert(
-                repo,
-                Entry {
-                    magnet,
-                    infohash,
-                    build,
-                    commit,
-                },
-            );
+            let Some(hash) = hash_bytes(&infohash) else {
+                continue;
+            };
+            let line = Line {
+                date,
+                infohash,
+                commit,
+                pairs: &pairs,
+                ws: &ws,
+            };
+            found.insert(repo, (hash, make(line)));
         }
-        found.retain(|_, e| !gone.contains(&e.infohash));
+        found.retain(|_, (hash, _)| !gone.contains(hash));
     }
-    Parsed {
-        entries: found,
+    Walked {
+        found,
         broken: false,
-        build: all.last().cloned(),
+        build,
+    }
+}
+
+fn entry(line: Line<'_>) -> Entry {
+    Entry {
+        magnet: magnet_for(&line.infohash, line.pairs, line.ws),
+        build: line.date.to_owned(),
+        infohash: line.infohash,
+        commit: line.commit,
+    }
+}
+
+fn parsed(walked: Walked<Entry>) -> Parsed {
+    Parsed {
+        entries: walked.found.into_iter().map(|(k, (_, e))| (k, e)).collect(),
+        broken: walked.broken,
+        build: walked.build,
+    }
+}
+
+/// Every repo the cached copy lists. Costs about 0.7 KB of memory per model: use `lookup` for one
+/// repo and `summary` for a count.
+pub fn parse(dir: &Path, hosts: &BTreeSet<String>) -> Parsed {
+    parsed(walk(dir, hosts, |_| true, entry))
+}
+
+/// `parse`, keeping only `repo`: the same answer for it, without holding every other model.
+pub fn lookup(dir: &Path, hosts: &BTreeSet<String>, repo: &str) -> Parsed {
+    parsed(walk(dir, hosts, |r| r == repo, entry))
+}
+
+/// How many models the cached copy lists, without building their magnets.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Summary {
+    pub models: usize,
+    /// As `Parsed::broken`.
+    pub broken: bool,
+    /// The newest build date on disk.
+    pub build: Option<String>,
+}
+
+pub fn summary(dir: &Path, hosts: &BTreeSet<String>) -> Summary {
+    let walked = walk(dir, hosts, |_| true, |_| ());
+    Summary {
+        models: walked.found.len(),
+        broken: walked.broken,
+        build: walked.build,
     }
 }

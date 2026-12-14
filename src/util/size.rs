@@ -36,6 +36,8 @@ pub fn parse_budget(value: &str) -> Result<u64, String> {
         }
         _ => (body, 0),
     };
+    // Python allows spaces or tabs between the number and its unit ("200 G").
+    let num = num.trim_end_matches([' ', '\t']);
     if num.is_empty()
         || !num.chars().all(|c| c.is_ascii_digit() || c == '.')
         || num.matches('.').count() > 1
@@ -83,7 +85,11 @@ mod tests {
         assert_eq!(parse_budget("1.5T"), Ok(3 << 39));
         assert_eq!(parse_budget("10GiB"), Ok(10 << 30));
         assert_eq!(parse_budget("1024"), Ok(1024));
-        for bad in ["", "0", "1.5", "G", "-1G", "1..2G", "12X"] {
+        assert_eq!(parse_budget("200 G"), Ok(200 << 30));
+        assert_eq!(parse_budget("1.5\tTiB"), Ok(3 << 39));
+        for bad in [
+            "", "0", "1.5", "G", " G", "-1G", "1..2G", "12X", "2 0G", "200G B",
+        ] {
             assert!(parse_budget(bad).is_err(), "{bad}");
         }
     }

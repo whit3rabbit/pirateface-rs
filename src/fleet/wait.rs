@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 use librqbit::{ManagedTorrent, TorrentStatsState};
 
 use crate::error::{Error, Result};
+use crate::swarm::Arrivals;
 use crate::torrent::TorrentFile;
 
 pub const MIN_RATE_WINDOW: Duration = Duration::from_secs(5 * 60);
@@ -46,8 +47,7 @@ pub async fn files(
     progress: &(dyn Fn(u64, usize) + Send + Sync),
 ) -> Result<()> {
     let start = Instant::now();
-    let first = handle.stats().progress_bytes;
-    let mut last = (first, Instant::now());
+    let mut arrivals = Arrivals::new(&handle.stats(), start);
     loop {
         let stats = handle.stats();
         let have = |f: &TorrentFile| {
@@ -70,11 +70,9 @@ pub async fn files(
                 stats.error.unwrap_or_default()
             )));
         }
-        if stats.progress_bytes != last.0 {
-            last = (stats.progress_bytes, Instant::now());
-        }
-        let got = stats.progress_bytes.saturating_sub(first);
-        if let Some(why) = verdict(start.elapsed(), got, last.1.elapsed(), stall) {
+        let now = Instant::now();
+        arrivals.see(&stats, now);
+        if let Some(why) = verdict(start.elapsed(), arrivals.got(), arrivals.idle(now), stall) {
             return Err(Error::Timeout(why));
         }
         tokio::time::sleep(POLL).await;

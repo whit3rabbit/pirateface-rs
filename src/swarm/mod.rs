@@ -3,7 +3,10 @@
 //! librqbit joins hybrid torrents by their v1 infohash; v2-only swarms are not supported.
 
 mod magnet;
+mod peers;
 mod wait;
+
+pub(crate) use wait::Arrivals;
 
 use std::collections::{HashMap, HashSet};
 use std::num::NonZeroU32;
@@ -11,11 +14,9 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use librqbit::dht::DhtPersistenceConfig;
 use librqbit::limits::LimitsConfig;
 use librqbit::{
-    AddTorrent, AddTorrentOptions, DhtSessionConfig, ListenerOptions, ManagedTorrent, Session,
-    SessionOptions,
+    AddTorrent, AddTorrentOptions, ListenerOptions, ManagedTorrent, Session, SessionOptions,
 };
 use tokio::sync::Mutex;
 use tokio_util::sync::CancellationToken;
@@ -39,6 +40,8 @@ pub struct Swarm {
     root: PathBuf,
     config: Arc<Config>,
     open: Mutex<HashMap<String, Open>>,
+    /// pf's own DHT client, started on the first lookup (see `peers`).
+    dht: Mutex<Option<crate::dht::Dht>>,
 }
 
 pub(crate) fn engine(e: impl std::fmt::Display) -> Error {
@@ -50,15 +53,10 @@ impl Swarm {
         let root = config.swarm_dir();
         std::fs::create_dir_all(&root).map_err(|e| Error::io(&root, e))?;
         let nz = |v: u32| NonZeroU32::new(v);
-        let dht = config.swarm_dht().then(|| DhtSessionConfig {
-            persistence: Some(DhtPersistenceConfig {
-                dump_interval: None,
-                config_filename: Some(config.cache_dir.join("dht.json")),
-            }),
-            ..DhtSessionConfig::default()
-        });
         let opts = SessionOptions {
-            dht,
+            // librqbit's DHT stops for good on the first UDP receive error outside Windows; peers come
+            // from pf's own DHT client instead (`peers`).
+            dht: None,
             listen: Some(ListenerOptions {
                 listen_addr: config.listen_addr,
                 // The router port mapping can outlive Ctrl-C by tens of seconds; the Python client turns it off too.
@@ -83,6 +81,7 @@ impl Swarm {
             root,
             config,
             open: Mutex::new(HashMap::new()),
+            dht: Mutex::new(None),
         })
     }
 
@@ -136,6 +135,7 @@ impl Swarm {
                     overwrite: true,
                     output_folder: Some(self.folder(&v1).to_string_lossy().into_owned()),
                     trackers: Some(trackers),
+                    initial_peers: self.dht_peers(&v1).await,
                     ..AddTorrentOptions::default()
                 };
                 let bytes = ctx.meta.info_only_torrent();

@@ -82,14 +82,22 @@ Parity target: upstream `pirateface_cli` at commit `3470e25` (2026-12-14).
   infohash. v2-only swarms run only in an external client (qBittorrent or spill).
 - Modes Python limits to qBittorrent (`--from-cache`, `--upgrade`, per-file swarms, `index --add`) also
   work with spill.
-- `pf download` adds `--max-workers N` (files at once) and `-q/--quiet`.
+- `pf download` adds `--max-workers N` (files at once, default 8) and `-q/--quiet`.
+- `pf work`: a 429, 5xx or redirect answer to a direct lease renewal keeps the lease and pauses (Python
+  counts it as lost and gives the job back).
 - Smart-seed skips v2-only plan entries with a message, re-adds the files it holds after a restart
   (Python stops seeding them), and does not use web seeds.
 - `pf keep` talks to the DHT over IPv4 only, prints the published time in UTC, and with `PF_NO_DHT`
   answers at once instead of timing out.
+- Clearing a seed folder removes links to folders too (Python's walk keeps them), so a later link never
+  writes through one to a place outside the seed folder.
 - `pf dedupe` runs on Linux and macOS only, and its default cache also honours `HF_HOME`.
-- `PF_LISTEN` binds one address (the first entry with a port), not every entry. librqbit's DHT has its
-  own socket, so a loopback listen address (`PF_NO_INCOMING`) turns the swarm's DHT off.
+- `PF_LISTEN` binds one address (the first entry with a port), not every entry. pf's DHT client has
+  its own socket, so a loopback listen address (`PF_NO_INCOMING`) turns the swarm's DHT off.
+- The swarm's DHT is read-only and IPv4-only: pf looks a torrent's peers up (BEP 5 `get_peers`) when it
+  adds the torrent, and a magnet's file list is retried with a fresh lookup until
+  `PF_METADATA_TIMEOUT`. pf never announces itself on the DHT, so peers find a pf seed through its
+  trackers.
 - The Hugging Face token also comes from `HUGGING_FACE_HUB_TOKEN` or the `hf auth login` token file, for
   every request to the Hub (`pf work` included), not only from `HF_TOKEN`.
 - No one-time star hint, so `PF_NO_STAR_HINT` has nothing to turn off.
@@ -195,9 +203,26 @@ turbospark's MSRV to 1.100.
 
 Do not call the blocking client from inside an async runtime. Use `Downloader` there.
 
+## Other languages
+
+[`bindings/`](bindings/README.md) has the download side of the library (plan, download, get, lookup,
+cancel) for other languages. Each binding runs its own tokio runtime, so the host needs none.
+
+| Language | Built with | Package |
+| --- | --- | --- |
+| Swift (macOS) | UniFFI, XCFramework | `bindings/swift` (SwiftPM) |
+| Python | UniFFI, maturin | `pirateface-rs`, imported as `pirateface_rs` |
+| Kotlin | UniFFI | generated sources only |
+| Node / TypeScript | napi-rs | `pirateface-rs` (npm) |
+| C (and Go, C#, Zig, ...) | cbindgen | `bindings/c/include/pirateface.h` + static or dynamic lib |
+
+Seeding, submitting and restoring are not exposed: they send data to the site and stay behind the CLI's
+confirmation prompts. There is no WebAssembly build: the library needs a filesystem, threads and
+sockets, and browsers cannot follow Hugging Face's download redirects across origins.
+
 ## Security
 
-- `#![forbid(unsafe_code)]`. No shelling out.
+- The library is `#![forbid(unsafe_code)]`; FFI code lives only in the binding crates. No shelling out.
 - Site requests never follow redirects. A non-https `PF_API` gets a warning. The HF token goes only to
   the configured HF host and is dropped on cross-host redirects.
 - Torrent paths are refused before any piece is requested: `..`, absolute paths, backslashes, Windows
@@ -214,6 +239,7 @@ Do not call the blocking client from inside an async runtime. Use `Downloader` t
 cargo fmt --all --check && cargo clippy --all-targets --all-features && cargo test --all-features
 cargo check --no-default-features && cargo check --no-default-features --features blocking
 scripts/check-lines.sh && cargo deny check
+cargo test --workspace   # also the shared binding layer and the C ABI
 ```
 
 No source file may reach 400 lines (CI enforces this). Tests run offline against fixtures and local mock

@@ -1,0 +1,12 @@
+[bindings.swift]
+# The C module inside the XCFramework, and the Swift module users import.
+ffi_module_name = "PiratefaceFFI"
+ffi_module_filename = "PiratefaceFFI"
+module_name = "Pirateface"
+generate_immutable_records = true
+
+[bindings.kotlin]
+package_name = "rs.pirateface"
+
+[bindings.python]
+cdylib_name = "pirateface_ffi"

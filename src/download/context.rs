@@ -3,6 +3,7 @@
 
 use std::collections::BTreeMap;
 
+use super::Downloader;
 use super::events::{Event, EventSink};
 use super::plan::{Plan, PlannedFile};
 use crate::api::{Entry, SiteAnswer, SiteClient};
@@ -88,6 +89,22 @@ pub async fn build(
     plan: &Plan,
     events: &EventSink,
 ) -> Result<Option<SwarmContext>> {
+    build_inner(config, site, plan, events, None).await
+}
+
+/// `build`, and when the site's .torrent is missing or cannot be used, the file list comes from peers
+/// through the magnet, as the Python client's libtorrent session does: the repo stays on the swarm.
+pub(crate) async fn build_with_peers(dl: &Downloader, plan: &Plan) -> Result<Option<SwarmContext>> {
+    build_inner(&dl.config, &dl.site, plan, &dl.events, Some(dl)).await
+}
+
+async fn build_inner(
+    config: &Config,
+    site: &SiteClient,
+    plan: &Plan,
+    events: &EventSink,
+    peers: Option<&Downloader>,
+) -> Result<Option<SwarmContext>> {
     let entry = match site.lookup(&plan.repo, None).await {
         Ok(SiteAnswer::Found(e)) => e,
         Ok(SiteAnswer::NotListed) => {
@@ -116,7 +133,68 @@ pub async fn build(
         Ok(SiteAnswer::Unusable) => return Ok(None),
         Err(e) => return Err(e),
     };
-    Ok(from_entry(config, site, plan, events, &entry).await)
+    Ok(from_entry(config, site, plan, events, &entry, peers).await)
+}
+
+/// The site's .torrent for `v1`, parsed and checked against it.
+async fn site_meta(
+    config: &Config,
+    site: &SiteClient,
+    entry: &Entry,
+    v1: &str,
+) -> Result<TorrentMeta> {
+    let path = entry
+        .torrent
+        .as_deref()
+        .ok_or_else(|| Error::NotFound("the listing names no .torrent".into()))?;
+    let data = torrent_for(config, site, path, v1)
+        .await?
+        .ok_or_else(|| Error::NotFound("the site has no .torrent for it".into()))?;
+    let meta = TorrentMeta::parse(&data)?;
+    if meta.info_hash_v1 != v1 {
+        return Err(Error::Unavailable(
+            "the .torrent is for another infohash".into(),
+        ));
+    }
+    Ok(meta)
+}
+
+/// The file list from peers (BEP 9), checked like the site's: None when there is no swarm to ask or no
+/// peer sent it in time.
+#[cfg(feature = "torrent")]
+async fn peer_meta(
+    peers: Option<&Downloader>,
+    plan: &Plan,
+    events: &EventSink,
+    magnet: &Magnet,
+    why: &Error,
+) -> Option<TorrentMeta> {
+    let dl = peers.filter(|d| d.config.use_swarm)?;
+    events(Event::Note(format!(
+        "{}: Pirate Face's .torrent could not be used ({why}); asking peers for the file list",
+        plan.repo
+    )));
+    match crate::index::mirror::meta_for(dl, magnet).await {
+        Ok(m) => Some(m),
+        Err(e) => {
+            events(Event::Note(format!(
+                "{}: no file list from peers: {e}",
+                plan.repo
+            )));
+            None
+        }
+    }
+}
+
+#[cfg(not(feature = "torrent"))]
+async fn peer_meta(
+    _: Option<&Downloader>,
+    _: &Plan,
+    _: &EventSink,
+    _: &Magnet,
+    _: &Error,
+) -> Option<TorrentMeta> {
+    None
 }
 
 async fn from_entry(
@@ -125,26 +203,21 @@ async fn from_entry(
     plan: &Plan,
     events: &EventSink,
     entry: &Entry,
+    peers: Option<&Downloader>,
 ) -> Option<SwarmContext> {
     let magnet = Magnet::parse(entry.magnet.as_deref()?).ok()?;
     let v1 = magnet.v1.clone()?;
     let meta = match plan.listing.as_ref().filter(|l| l.meta.info_hash_v1 == v1) {
         Some(l) => l.meta.clone(),
-        None => {
-            let data = match torrent_for(config, site, entry.torrent.as_deref()?, &v1).await {
-                Ok(Some(d)) => d,
-                _ => return None,
-            };
-            match TorrentMeta::parse(&data) {
-                Ok(m) if m.info_hash_v1 == v1 => m,
-                Ok(_) => return None,
-                Err(e @ Error::Unsafe(_)) => {
-                    events(Event::Note(format!("{}: {e}", plan.repo)));
-                    return None;
-                }
-                Err(_) => return None,
+        None => match site_meta(config, site, entry, &v1).await {
+            Ok(m) => m,
+            // A listing this client won't write is refused, never retried through peers.
+            Err(e @ Error::Unsafe(_)) => {
+                events(Event::Note(format!("{}: {e}", plan.repo)));
+                return None;
             }
-        }
+            Err(why) => peer_meta(peers, plan, events, &magnet, &why).await?,
+        },
     };
     let mut web_seeds: Vec<String> = magnet
         .web_seeds

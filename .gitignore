@@ -27,3 +27,11 @@ Thumbs.db
 /smoke*/
 *.safetensors
 *.gguf
+
+# Binding build output
+/bindings/swift/PiratefaceFFI.xcframework
+/bindings/swift/.build/
+/bindings/python/.venv/
+/bindings/node/node_modules/
+/bindings/node/*.node
+__pycache__/

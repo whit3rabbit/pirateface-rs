@@ -1,0 +1,21 @@
+[build-system]
+requires = ["maturin>=1.9,<2"]
+build-backend = "maturin"
+
+[project]
+# Unofficial: not the Pirate Face project's own Python client (pirateface_cli).
+name = "pirateface-rs"
+version = "0.2.0"
+description = "Unofficial Rust port of the Pirate Face client: download Hugging Face models over BitTorrent, with Hugging Face fallback"
+license = { text = "MIT" }
+requires-python = ">=3.9"
+classifiers = ["Programming Language :: Rust", "Programming Language :: Python :: 3"]
+
+[project.urls]
+Repository = "https://github.com/whit3rabbit/pirateface-rs"
+
+[tool.maturin]
+manifest-path = "../uniffi/Cargo.toml"
+bindings = "uniffi"
+# Imported as `pirateface_rs`, so it never shadows the official client's package.
+module-name = "pirateface_rs"

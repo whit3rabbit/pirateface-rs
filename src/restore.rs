@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use crate::api::SiteClient;
 use crate::bencode::{Limits, Value, decode, info_span};
 use crate::config::MAX_UPLOAD_BYTES;
-use crate::error::Result;
+use crate::error::{Error, Result};
 
 /// A .torrent re-encoded as {info} with the info bytes kept exactly (so the infohash is unchanged), or
 /// None when the bytes are not a .torrent.
@@ -39,7 +39,11 @@ fn torrents_in(root: &Path, out: &mut Vec<PathBuf>) {
         }
         if kind.is_dir() {
             torrents_in(&path, out);
-        } else if kind.is_file() && path.extension().is_some_and(|x| x == "torrent") {
+        } else if kind.is_file()
+            && path
+                .extension()
+                .is_some_and(|x| x.eq_ignore_ascii_case("torrent"))
+        {
             out.push(path);
         }
     }
@@ -99,18 +103,28 @@ pub enum Outcome {
     /// The key was refused: the batch stops.
     AuthFailed(String),
     Failed(u16, String),
+    /// The site answered and the answer could not be read: this file failed, the batch goes on.
+    Unreadable(String),
+    /// A 200 whose JSON is not an object: this file failed, the batch goes on.
+    Unexpected,
 }
 
 /// Upload one scrubbed .torrent. Unreachable is an Err: nothing more can be sent.
 pub async fn send(site: &SiteClient, key: &str, data: Vec<u8>) -> Result<Outcome> {
-    let (status, body) = site.restore(key, data).await?;
+    let (status, body) = match site.restore(key, data).await {
+        Ok(answer) => answer,
+        Err(Error::Unreadable(why)) => return Ok(Outcome::Unreadable(why)),
+        Err(e) => return Err(e),
+    };
     let s = |k: &str| {
         body.get(k)
             .and_then(|v| v.as_str())
             .unwrap_or_default()
             .to_owned()
     };
+    // The status decides first: a refused key stops the batch whatever shape its body has.
     Ok(match status {
+        200 if !body.is_object() => Outcome::Unexpected,
         200 => Outcome::Restored {
             repo: s("repoId"),
             infohash: s("infohash"),
@@ -151,7 +165,7 @@ mod tests {
         std::fs::create_dir_all(dir.join("sub")).unwrap();
         std::fs::create_dir_all(&other).unwrap();
         std::fs::write(dir.join("a.torrent"), "x").unwrap();
-        std::fs::write(dir.join("sub/b.torrent"), "x").unwrap();
+        std::fs::write(dir.join("sub/b.TORRENT"), "x").unwrap();
         std::fs::write(dir.join("notes.txt"), "x").unwrap();
         std::fs::write(other.join("c.torrent"), "x").unwrap();
         std::os::unix::fs::symlink(&other, dir.join("linked")).unwrap();
@@ -167,8 +181,9 @@ mod tests {
             .iter()
             .map(|f| f.file_name().unwrap().to_string_lossy().into_owned())
             .collect();
-        // A named file counts even through a link; a folder walk skips links; duplicates count once.
-        assert_eq!(names, ["a.torrent", "b.torrent", "c.torrent"]);
+        // A named file counts even through a link; a folder walk skips links and ignores the extension's
+        // case, as Python's lower().endswith(".torrent") does; duplicates count once.
+        assert_eq!(names, ["a.torrent", "b.TORRENT", "c.torrent"]);
         assert_eq!(missing, [tmp.path().join("gone")]);
     }
 }

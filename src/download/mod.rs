@@ -31,9 +31,13 @@ pub struct Request {
     pub files: Vec<String>,
     /// Put files here instead of the hub cache.
     pub local_dir: Option<PathBuf>,
-    /// Files downloaded at once (default 4).
+    /// Files downloaded at once; 0 means `DEFAULT_CONCURRENCY`.
     pub concurrency: usize,
 }
+
+/// Files downloaded at once when a request does not say: the Python client's `pf download` fetches 8
+/// at a time (huggingface_hub's snapshot_download default).
+pub const DEFAULT_CONCURRENCY: usize = 8;
 
 #[derive(Debug, Clone)]
 pub struct FileOutcome {
@@ -115,8 +119,14 @@ impl Downloader {
                 req.repo
             )));
         }
-        let resolved =
-            plan::resolve(&self.hf, &self.site, &req.repo, req.revision.as_deref()).await;
+        let resolved = plan::resolve_with(
+            &self.hf,
+            &self.site,
+            &req.repo,
+            req.revision.as_deref(),
+            !self.config.disabled,
+        )
+        .await;
         let mut plan = match resolved {
             #[cfg(feature = "torrent")]
             Err(crate::Error::Unreachable(why)) if !self.config.disabled => {
@@ -163,12 +173,15 @@ impl Downloader {
         let ctx = if self.config.disabled {
             None
         } else {
-            match context::build(&self.config, &self.site, &plan, &self.events).await {
+            match context::build_with_peers(self, &plan).await {
                 Ok(c) => c,
                 Err(e) => self.index_context(&plan, e).await,
             }
         };
-        let concurrency = req.concurrency.max(1);
+        let concurrency = match req.concurrency {
+            0 => DEFAULT_CONCURRENCY,
+            n => n,
+        };
         let files: Vec<FileOutcome> = stream::iter(plan.files.iter().cloned())
             .map(|f| self.fetch_file(&plan, ctx.as_ref(), &placement, f))
             .buffer_unordered(concurrency)

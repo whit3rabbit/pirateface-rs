@@ -251,9 +251,9 @@ impl Config {
         })
     }
 
-    /// Whether the in-process swarm runs a DHT. libtorrent runs the DHT on its listen sockets, so a
-    /// loopback listener (`PF_NO_INCOMING`) leaves the Python client without one; librqbit's DHT has a
-    /// socket of its own on every interface, so it is turned off here to match.
+    /// Whether the in-process swarm looks peers up on the DHT. libtorrent runs the DHT on its listen
+    /// sockets, so a loopback listener (`PF_NO_INCOMING`) leaves the Python client without one; pf's DHT
+    /// client has a socket of its own on every interface, so it is turned off here to match.
     pub fn swarm_dht(&self) -> bool {
         !self.no_dht && !self.listen_addr.ip().is_loopback()
     }

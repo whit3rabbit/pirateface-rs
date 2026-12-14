@@ -9,5 +9,5 @@ while IFS= read -r -d '' f; do
     echo "$f: $n lines (limit $limit)"
     status=1
   fi
-done < <(find src tests -name '*.rs' -print0)
+done < <(find src tests bindings -name '*.rs' -not -path '*/node_modules/*' -print0)
 exit $status

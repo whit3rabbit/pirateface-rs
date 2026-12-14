@@ -30,6 +30,8 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo fmt --all --check
       - run: cargo clippy --all-targets --all-features
+      # The binding crates (bindings/*): plain `cargo` at the root only covers the library.
+      - run: cargo clippy --workspace --all-targets
       - run: scripts/check-lines.sh
 
   tests:
@@ -62,6 +64,7 @@ jobs:
         with:
           toolchain: "1.100"
       - run: cargo check --all-features
+      - run: cargo check --workspace --all-targets
 
   deny:
     runs-on: ubuntu-latest
@@ -83,5 +86,86 @@ jobs:
       - run: cargo package --locked
       - run: |
           cargo build --release
-          # Add each command here as it is ported (work, smart-seed, keep, dedupe, origin).
-          for cmd in download seed submit restore index find-model; do target/release/pf "$cmd" --help >/dev/null; done
+          # Every pf subcommand; add new ones here (docs/RELEASE.md checks this before a release).
+          for cmd in download seed submit work smart-seed restore index find-model dedupe origin keep; do target/release/pf "$cmd" --help >/dev/null; done
+
+  # Language bindings (bindings/). They use the Node, Python and Swift the runners ship with, so no
+  # extra actions; the build tools are pinned below.
+  bindings-rust:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      # The library's own tests run in the `tests` job.
+      - run: cargo test --workspace --exclude pirateface-rs
+      - name: C header is current
+        run: |
+          cargo install --locked cbindgen --version 0.29.4
+          scripts/gen-c-header.sh --check
+      - name: C smoke test (compiled against the header and static library)
+        run: bindings/c/tests/run-smoke.sh
+
+  bindings-swift:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: stable
+          targets: aarch64-apple-darwin
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: PROFILE=debug ARCHS=arm64 scripts/build-xcframework.sh
+      - name: Generated Swift is committed and current
+        run: git diff --exit-code bindings/swift/Sources
+      - run: swift test
+        working-directory: bindings/swift
+
+  bindings-python:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: |
+          python3 -m venv .venv
+          .venv/bin/pip install maturin==1.16.0 pytest
+          VIRTUAL_ENV=$PWD/.venv PATH=$PWD/.venv/bin:$PATH scripts/build-python.sh develop
+          .venv/bin/python -m pytest -q bindings/python/tests
+
+  bindings-node:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: bindings/node
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm run build:debug
+      - name: Generated loader and TypeScript types are committed and current
+        run: git diff --exit-code index.js index.d.ts
+      - run: npm test

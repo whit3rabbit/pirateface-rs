@@ -1,0 +1,34 @@
+[package]
+name = "pirateface-uniffi"
+version = "0.2.0"
+edition = "2024"
+rust-version = "1.100"
+license = "MIT"
+publish = false
+description = "Swift, Kotlin and Python bindings for pirateface (UniFFI)"
+
+[lib]
+name = "pirateface_ffi"
+# staticlib: the XCFramework (Swift). cdylib: Python wheels, Kotlin, and `uniffi-bindgen --library`.
+crate-type = ["lib", "staticlib", "cdylib"]
+
+[[bin]]
+# Pinned to this crate's UniFFI version, so generated code always matches the scaffolding.
+name = "pirateface-uniffi-bindgen"
+path = "uniffi-bindgen.rs"
+required-features = ["bindgen"]
+
+[features]
+default = ["torrent"]
+torrent = ["pirateface-bindings-shared/torrent"]
+bindgen = ["uniffi/cli"]
+
+[dependencies]
+pirateface-bindings-shared = { path = "../shared", default-features = false }
+thiserror = "2"
+uniffi = "0.33"
+
+[lints.clippy]
+dbg_macro = "warn"
+todo = "warn"
+unwrap_used = "warn"

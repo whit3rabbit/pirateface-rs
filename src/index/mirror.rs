@@ -23,9 +23,17 @@ pub async fn load(config: &Config) -> Parsed {
         .unwrap_or_default()
 }
 
+/// `load` for one repo: a download during an outage does not need every other model in memory.
+async fn load_one(config: &Config, repo: &str) -> Parsed {
+    let (config, repo) = (config.clone(), repo.to_owned());
+    tokio::task::spawn_blocking(move || super::load_one(&config, &repo))
+        .await
+        .unwrap_or_default()
+}
+
 /// The torrent behind a magnet: the cached .torrent for its v1 hash, else the file list from peers
 /// (cached afterwards, so the next outage needs no peers for it).
-async fn meta_for(dl: &Downloader, magnet: &Magnet) -> Result<TorrentMeta> {
+pub(crate) async fn meta_for(dl: &Downloader, magnet: &Magnet) -> Result<TorrentMeta> {
     let v1 = magnet
         .v1
         .as_deref()
@@ -71,7 +79,7 @@ fn context_from(
 /// The repo as the cached index names it, in the listing's shape, or None. No per-file sha256: the
 /// infohash commits to every piece, and the engine counts a piece only once its hash matches.
 pub async fn listing(dl: &Downloader, repo: &str) -> Result<Option<Listing>> {
-    let parsed = load(&dl.config).await;
+    let parsed = load_one(&dl.config, repo).await;
     let Some(entry) = parsed.resolve(repo) else {
         return Ok(None);
     };
@@ -112,7 +120,7 @@ pub async fn context(
     repo: &str,
     known: Option<&Listing>,
 ) -> Result<Option<SwarmContext>> {
-    let parsed = load(&dl.config).await;
+    let parsed = load_one(&dl.config, repo).await;
     if parsed.broken {
         return Err(Error::Unavailable(
             "the cached index lost a removals list, so it is not being used".into(),

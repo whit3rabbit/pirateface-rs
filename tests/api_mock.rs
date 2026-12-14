@@ -117,3 +117,58 @@ async fn torrent_bytes_only_from_site_paths() {
     );
     assert!(c.torrent_bytes("//evil.example/x").await.unwrap().is_none());
 }
+
+/// Python's restore counts an unreadable or odd-shaped answer against that file and goes on with the
+/// batch; only an unreachable site stops it.
+#[tokio::test]
+async fn restore_unreadable_answer_is_one_failed_file() {
+    use pirateface::restore::{Outcome, send};
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/api/torrents/restore"))
+        .respond_with(ResponseTemplate::new(200))
+        .up_to_n_times(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/api/torrents/restore"))
+        .respond_with(ResponseTemplate::new(200).set_body_string("[1]"))
+        .mount(&server)
+        .await;
+    let site = client(&server).await;
+    let empty = send(&site, "pfct_x", b"d4:infod4:name1:aee".to_vec()).await;
+    assert!(matches!(empty, Ok(Outcome::Unreadable(_))), "{empty:?}");
+    let odd = send(&site, "pfct_x", b"d4:infod4:name1:aee".to_vec()).await;
+    assert!(matches!(odd, Ok(Outcome::Unexpected)), "{odd:?}");
+}
+
+/// A 200 that is not JSON (an HTML page from a proxy) is one failed file, never a restore.
+#[tokio::test]
+async fn restore_non_json_success_is_unreadable() {
+    use pirateface::restore::{Outcome, send};
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/api/torrents/restore"))
+        .respond_with(ResponseTemplate::new(200).set_body_string("<html>ok</html>"))
+        .mount(&server)
+        .await;
+    let site = client(&server).await;
+    let got = send(&site, "pfct_x", b"d4:infod4:name1:aee".to_vec()).await;
+    assert!(matches!(got, Ok(Outcome::Unreadable(_))), "{got:?}");
+}
+
+/// The status decides before the body's shape: a refused key stops the batch even when the answer is
+/// JSON that is not an object.
+#[tokio::test]
+async fn restore_refused_key_with_odd_body_is_auth_failed() {
+    use pirateface::restore::{Outcome, send};
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/api/torrents/restore"))
+        .respond_with(ResponseTemplate::new(403).set_body_string("\"forbidden\""))
+        .mount(&server)
+        .await;
+    let site = client(&server).await;
+    let got = send(&site, "pfct_x", b"d4:infod4:name1:aee".to_vec()).await;
+    assert!(matches!(got, Ok(Outcome::AuthFailed(_))), "{got:?}");
+}

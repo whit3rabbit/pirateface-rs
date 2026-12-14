@@ -90,6 +90,9 @@ pub(crate) fn from_listing(
     })
 }
 
+/// The namespace whose repos are asked of Pirate Face before Hugging Face.
+pub const PF_NAMESPACE: &str = "pirateface";
+
 /// Resolve the plan for `repo` at `revision` ("main" when None).
 pub async fn resolve(
     hf: &HfClient,
@@ -97,7 +100,27 @@ pub async fn resolve(
     repo: &str,
     revision: Option<&str>,
 ) -> Result<Plan> {
+    resolve_with(hf, site, repo, revision, true).await
+}
+
+/// `resolve`; `pf_first` false (PF_DISABLE) skips asking Pirate Face before Hugging Face.
+pub(crate) async fn resolve_with(
+    hf: &HfClient,
+    site: &SiteClient,
+    repo: &str,
+    revision: Option<&str>,
+    pf_first: bool,
+) -> Result<Plan> {
     let rev = revision.unwrap_or("main");
+    // pirateface/ repos are Pirate Face's own: ask it first, so Hugging Face never hears of one it has.
+    // Any other answer (not listed, an outage, an unreadable listing) goes on to Hugging Face, as Python.
+    let owner = repo.split('/').next().unwrap_or_default();
+    if pf_first
+        && owner.eq_ignore_ascii_case(PF_NAMESPACE)
+        && let Ok(Some(l)) = site.pf_only(repo).await
+    {
+        return from_listing(repo, rev, l, PlanSource::PirateFaceOnly);
+    }
     match hf.model_info(repo, Some(rev), true).await {
         Ok(InfoAnswer::Found(info)) => {
             if info.is_gated() && !info.siblings.is_empty() {
@@ -134,6 +157,8 @@ pub async fn resolve(
         Ok(InfoAnswer::RevisionMissing(r)) => {
             Err(Error::NotFound(format!("{repo} has no revision {r}")))
         }
+        // After the pirateface/ pre-check this reaches the site again only if that ask failed: the
+        // site client keeps lookup answers.
         Ok(InfoAnswer::RepoMissing) => match site.pf_only(repo).await {
             Ok(Some(l)) => from_listing(repo, rev, l, PlanSource::PirateFaceOnly),
             Ok(None) | Err(Error::Unreachable(_)) => Err(Error::NotFound(format!(

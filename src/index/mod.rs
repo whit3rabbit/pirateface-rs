@@ -13,7 +13,7 @@ use std::sync::LazyLock;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 
-pub use shards::{Entry, Parsed};
+pub use shards::{Entry, Parsed, Summary};
 
 use crate::api::{SiteAnswer, SiteClient};
 use crate::config::Config;
@@ -54,9 +54,20 @@ pub fn allowed_hosts(config: &Config) -> BTreeSet<String> {
     hosts
 }
 
-/// Read and parse the cached copy. Blocking: shards can be tens of MB.
+/// Read and parse the cached copy. Blocking: shards can be tens of MB, and the result holds every
+/// model (over 100 MB for a full index). Prefer `load_one` or `summary` when they answer the question.
 pub fn load(config: &Config) -> Parsed {
     shards::parse(&shards_dir(config), &allowed_hosts(config))
+}
+
+/// The cached copy's answer for one repo. Blocking.
+pub fn load_one(config: &Config, repo: &str) -> Parsed {
+    shards::lookup(&shards_dir(config), &allowed_hosts(config), repo)
+}
+
+/// How many models the cached copy lists. Blocking.
+pub fn summary(config: &Config) -> Summary {
+    shards::summary(&shards_dir(config), &allowed_hosts(config))
 }
 
 /// What the last sync recorded.

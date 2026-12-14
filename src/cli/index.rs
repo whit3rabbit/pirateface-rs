@@ -58,7 +58,7 @@ pub async fn index(args: IndexArgs) -> anyhow::Result<ExitCode> {
     };
     let parsed = {
         let c = config.clone();
-        tokio::task::spawn_blocking(move || index::load(&c)).await?
+        tokio::task::spawn_blocking(move || index::summary(&c)).await?
     };
     if parsed.broken {
         println!(
@@ -66,7 +66,7 @@ pub async fn index(args: IndexArgs) -> anyhow::Result<ExitCode> {
         );
         return Ok(ExitCode::FAILURE);
     }
-    let models = parsed.entries.len();
+    let models = parsed.models;
     let mut rows = vec![
         ("build", date),
         ("models", models.to_string()),

@@ -1,5 +1,6 @@
-//! KRPC messages (BEP 5) for the few queries a BEP 44 client sends, and a parser that treats every
-//! datagram as hostile: bounded bencode, fixed field sizes, and nothing kept that is not checked.
+//! KRPC messages (BEP 5) for the few queries this client sends (BEP 44 get/put, BEP 5 get_peers), and
+//! a parser that treats every datagram as hostile: bounded bencode, fixed field sizes, and nothing kept
+//! that is not checked.
 
 use std::collections::BTreeMap;
 use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4};
@@ -10,6 +11,8 @@ use crate::bencode::{self, Limits, Value};
 pub const MAX_PACKET: usize = 2048;
 /// Nodes taken from one answer: a node that lists more is padding its answer.
 const MAX_NODES: usize = 16;
+/// Peers taken from one get_peers answer (6 bytes each; a 2 KiB datagram holds about 250).
+const MAX_VALUES: usize = 256;
 /// Write tokens are a few bytes in every implementation; a long one only bloats our put.
 const MAX_TOKEN: usize = 64;
 /// A KRPC message is a few levels deep; v is a byte string for BEP 44 values this client reads.
@@ -51,6 +54,8 @@ pub struct Node {
 pub struct Answer {
     pub id: [u8; 20],
     pub nodes: Vec<Node>,
+    /// Peers for a get_peers info hash (BEP 5 "values"), unfiltered: the caller decides what to dial.
+    pub values: Vec<SocketAddr>,
     pub token: Option<Vec<u8>>,
     pub k: Option<[u8; 32]>,
     pub seq: Option<i64>,
@@ -90,6 +95,10 @@ fn answer(r: &Value) -> Option<Answer> {
         Some(b) if b.len().is_multiple_of(26) => compact_nodes(b),
         _ => Vec::new(),
     };
+    let values = match r.get("values") {
+        Some(Value::List(items)) => compact_peers(items),
+        _ => Vec::new(),
+    };
     let token = r
         .get("token")
         .and_then(Value::as_bytes)
@@ -107,6 +116,7 @@ fn answer(r: &Value) -> Option<Answer> {
     Some(Answer {
         id,
         nodes,
+        values,
         token,
         k,
         seq: r.get("seq").and_then(Value::as_int),
@@ -131,6 +141,28 @@ pub fn compact_nodes(b: &[u8]) -> Vec<Node> {
             })
         })
         .collect()
+}
+
+/// BEP 5 "values": a list of 6-byte strings, IPv4 address and big-endian port. Other lengths (IPv6
+/// peers from BEP 32 nodes) are skipped.
+fn compact_peers(items: &[Value]) -> Vec<SocketAddr> {
+    items
+        .iter()
+        .filter_map(Value::as_bytes)
+        .filter(|b| b.len() == 6)
+        .take(MAX_VALUES)
+        .map(|c| {
+            let ip = Ipv4Addr::new(c[0], c[1], c[2], c[3]);
+            SocketAddr::V4(SocketAddrV4::new(ip, u16::from_be_bytes([c[4], c[5]])))
+        })
+        .collect()
+}
+
+/// The compact form of a peer (what a mock node in a test answers with).
+pub fn encode_peer(addr: &SocketAddrV4) -> Vec<u8> {
+    let mut out = addr.ip().octets().to_vec();
+    out.extend_from_slice(&addr.port().to_be_bytes());
+    out
 }
 
 /// The compact form of nodes (what a mock node in a test answers with).
@@ -172,6 +204,32 @@ mod tests {
             addr: "1.2.3.4:6881".parse().unwrap(),
         };
         assert_eq!(compact_nodes(&encode_nodes(&[n, n])), vec![n, n]);
+    }
+
+    #[test]
+    fn peers_parse_and_skip_odd_lengths() {
+        let peer: SocketAddrV4 = "1.2.3.4:6881".parse().unwrap();
+        let packet = bencode::encode(&Value::dict([
+            ("t", Value::str("aa")),
+            ("y", Value::str("r")),
+            (
+                "r",
+                Value::dict([
+                    ("id", Value::bytes([1u8; 20])),
+                    (
+                        "values",
+                        Value::List(vec![
+                            Value::bytes(encode_peer(&peer)),
+                            Value::bytes([0u8; 18]),
+                        ]),
+                    ),
+                ]),
+            ),
+        ]));
+        let Some((_, Reply::Answer(a))) = parse(&packet) else {
+            panic!("no answer")
+        };
+        assert_eq!(a.values, vec![SocketAddr::V4(peer)]);
     }
 
     #[test]

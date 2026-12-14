@@ -1,6 +1,9 @@
-//! A minimal BitTorrent DHT client for BEP 44 mutable items (`pf keep`). librqbit's DHT has no BEP 44,
-//! so this speaks just enough KRPC over its own UDP socket: an iterative lookup toward an item's target
-//! (`get`), and `put` to the closest nodes that handed out a write token.
+//! A minimal BitTorrent DHT client: BEP 44 mutable items (`pf keep`) and BEP 5 `get_peers` (the
+//! swarm's peers). It replaces librqbit's DHT, which has no BEP 44 and, in 9.1.0, shuts down for the
+//! whole session on the first UDP receive error outside Windows (an ICMP "host unreachable"), leaving
+//! magnets with no peers. This speaks just enough KRPC over its own IPv4 UDP socket: an iterative
+//! lookup toward a target (`get`, `get_peers`), and `put` to the closest nodes that handed out a write
+//! token. It never announces: other peers find a pf seed through its trackers.
 //!
 //! Every datagram is untrusted: answers must match a query we sent (transaction id and address), are
 //! parsed with tight bencode limits, and an item counts only once its signature, key, salt, seq and
@@ -19,7 +22,7 @@ use std::time::Duration;
 use tokio::net::UdpSocket;
 use tokio::time::Instant;
 
-pub use lookup::{Item, Lookup};
+pub use lookup::{Item, Lookup, MAX_PEERS};
 
 use crate::error::{Error, Result};
 

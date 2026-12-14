@@ -173,7 +173,7 @@ impl<'a> Seeder<'a> {
         );
         if v2.is_none() && !single && have > 0 && have < paths.len() {
             println!(
-                "    This listing is v1 only. Pieces that cross a file edge also hold the next file's bytes, so the client fetches those too and rewrites the edges of your files with the same bytes (your files stay intact)."
+                "    This listing is v1 only. Pieces that cross a file edge also hold the next file's bytes, so the client fetches those too and rewrites the edges of your files with the same bytes (your files stay intact). To seed only your files, rebuild it as a hybrid from a complete copy: pf seed --upgrade {repo}"
             );
         }
         self.nudge(Some(repo), Some(&name)).await;

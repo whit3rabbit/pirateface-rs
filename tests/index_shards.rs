@@ -7,12 +7,13 @@ use std::path::Path;
 
 use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
 use pirateface::index::shards::{
-    dates, infohash_from, infohash_of, magnet_for, parse, web_seed_from,
+    dates, infohash_from, infohash_of, lookup, magnet_for, parse, summary, web_seed_from,
 };
 use pirateface::torrent::magnet::query_pairs;
 
 const HASH: &str = "fd55f4db710a8b485d1cbc9fdf251e3e66291c23";
 const HASH2: &str = "0123456789abcdef0123456789abcdef01234567";
+const HASH3: &str = "89abcdef0123456789abcdef0123456789abcdef";
 
 fn hosts() -> BTreeSet<String> {
     BTreeSet::from(["pirateface.co".to_owned(), "mirror.test".to_owned()])
@@ -250,4 +251,58 @@ fn lines_without_web_seed_are_skipped_and_blank_shards_are_empty() {
     write(d, "2026-12-01.txt", &[""]);
     let r = parse(d, &hosts());
     assert!(r.entries.is_empty() && !r.broken);
+}
+
+/// `summary` and `lookup` exist to hold less than `parse`; they must never answer differently.
+#[test]
+fn summary_and_lookup_agree_with_parse() {
+    let t = tempfile::tempdir().unwrap();
+    let d = t.path();
+    let on = |repo: &str, hash: &str| line_with(repo, hash, "https://pirateface.co", "", None);
+    let agree = |d: &Path| {
+        let full = parse(d, &hosts());
+        let s = summary(d, &hosts());
+        assert_eq!(
+            (s.models, s.broken, &s.build),
+            (full.entries.len(), full.broken, &full.build)
+        );
+        for repo in ["a/one", "a/two", "a/three", "a/none"] {
+            let one = lookup(d, &hosts(), repo);
+            assert_eq!(one.resolve(repo), full.resolve(repo), "{repo}");
+            assert!(one.entries.len() <= 1, "only the repo asked for is kept");
+            assert_eq!((one.broken, &one.build), (full.broken, &full.build));
+        }
+        full
+    };
+    assert_eq!(agree(d).entries.len(), 0);
+    // a/one twice in one shard (the last line wins), a/two removed by the same build.
+    write(
+        d,
+        "2026-12-01.txt",
+        &[&on("a/one", HASH), &on("a/two", HASH2), &on("a/one", HASH3)],
+    );
+    write(d, "removed-2026-12-01.txt", &[&HASH2.to_uppercase()]);
+    let full = agree(d);
+    assert_eq!(full.entries.len(), 1);
+    assert_eq!(full.resolve("a/one").unwrap().infohash, HASH3);
+    // A later build re-adds a/two, moves a/one and drops its old hash; a/three shares a hash.
+    write(
+        d,
+        "2026-12-02.txt",
+        &[
+            &on("a/two", HASH2),
+            &on("a/one", HASH),
+            &on("a/three", HASH),
+        ],
+    );
+    write(d, "removed-2026-12-02.txt", &[HASH3]);
+    assert_eq!(agree(d).entries.len(), 3);
+    write(d, "removed-2026-12-03.txt", &[HASH]);
+    assert_eq!(
+        agree(d).entries.len(),
+        1,
+        "a removal takes every repo on that hash"
+    );
+    write(d, "removed-2026-12-04.txt", &["not a hash"]);
+    assert!(agree(d).broken);
 }

@@ -1,0 +1,29 @@
+{
+  "name": "pirateface-rs",
+  "version": "0.2.0",
+  "description": "Unofficial Rust port of the Pirate Face client for Node: download Hugging Face models over BitTorrent, with Hugging Face fallback",
+  "license": "MIT",
+  "repository": "https://github.com/whit3rabbit/pirateface-rs",
+  "main": "index.js",
+  "types": "index.d.ts",
+  "files": ["index.js", "index.d.ts"],
+  "engines": { "node": ">= 18" },
+  "napi": {
+    "binaryName": "pirateface",
+    "targets": [
+      "aarch64-apple-darwin",
+      "x86_64-apple-darwin",
+      "x86_64-unknown-linux-gnu",
+      "aarch64-unknown-linux-gnu",
+      "x86_64-pc-windows-msvc"
+    ]
+  },
+  "scripts": {
+    "build": "napi build --platform --release",
+    "build:debug": "napi build --platform",
+    "test": "node --test __test__/client.test.mjs __test__/download.test.mjs"
+  },
+  "devDependencies": {
+    "@napi-rs/cli": "^3"
+  }
+}

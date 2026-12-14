@@ -1,0 +1,33 @@
+[package]
+name = "pirateface-c"
+version = "0.2.0"
+edition = "2024"
+rust-version = "1.100"
+license = "MIT"
+publish = false
+description = "C ABI for pirateface: opaque handles, JSON in and out"
+
+[lib]
+name = "pirateface_c"
+crate-type = ["lib", "staticlib", "cdylib"]
+
+[features]
+default = ["torrent"]
+torrent = ["pirateface-bindings-shared/torrent"]
+
+[dependencies]
+pirateface-bindings-shared = { path = "../shared", default-features = false }
+serde = "1"
+serde_json = "1"
+
+[lints.clippy]
+dbg_macro = "warn"
+todo = "warn"
+unwrap_used = "warn"
+
+[dev-dependencies]
+hex = "0.4"
+sha2 = "0.11"
+tempfile = "3.27"
+tokio = { version = "1.54", features = ["rt-multi-thread"] }
+wiremock = "0.6"

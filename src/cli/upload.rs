@@ -188,6 +188,14 @@ pub async fn restore(a: RestoreCli) -> anyhow::Result<ExitCode> {
                 println!("error ({code}): {n} - {m}");
                 failures += 1;
             }
+            Outcome::Unreadable(why) => {
+                println!("error (response unreadable): {n} - {why}");
+                failures += 1;
+            }
+            Outcome::Unexpected => {
+                println!("error (unexpected response): {n} - try again later");
+                failures += 1;
+            }
         }
     }
     if failures > 0 {
