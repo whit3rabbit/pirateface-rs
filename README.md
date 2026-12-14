@@ -1,17 +1,16 @@
 # pirateface-rs
 
+> **Unofficial.** This is a community Rust port of the Python
+> [`pirateface_cli`](https://github.com/pirateface/pirateface_cli). It is not made, endorsed or supported
+> by the Pirate Face project. Report problems with this port here, not upstream.
+
 A Rust library and CLI (`pf`) for downloading open-source models from [Pirate Face](https://pirateface.co)
 seeders over BitTorrent. Every file is checked against Hugging Face's fingerprint, and Hugging Face is
 the fallback. Files land in the standard Hugging Face cache, so any tool that reads `HF_HUB_CACHE` will
 find them.
 
-This is an unofficial Rust port of the Python [`pirateface_cli`](https://github.com/pirateface/pirateface_cli).
-`pf download` behaves like `hf download`.
-
-> Status: 0.2, in progress. Done: `download` (repo, files, revision, local dir, magnet/infohash),
-> `index [--sync|--add]`, `find-model`, `submit`, `restore`, and `seed` with per-file swarms,
-> `--upgrade`, `--hf-cache` and `--from-cache`. Still to port: `work`, smart-seed, `keep`, `dedupe` and
-> `origin`.
+The CLI has the same commands, flags, messages and exit codes as the Python client (`pf download` behaves
+like `hf download`). Known differences are listed under [Differences from the Python client](#differences-from-the-python-client).
 
 ## Install
 
@@ -24,20 +23,31 @@ This installs two names for the same binary, `pf` and `pirateface`.
 ## CLI
 
 ```bash
-pf download Qwen/Qwen3-0.6B                          # whole repo into the HF cache
-pf download Qwen/Qwen3-0.6B --file config.json       # one file (repeatable)
-pf download Qwen/Qwen3-0.6B --local-dir ./qwen       # a plain folder instead of the cache
-pf download 'magnet:?xt=urn:btih:...' --local-dir .  # any magnet, from the DHT
-pf index --sync                                      # mirror the magnet index for outages
-pf find-model ./model.safetensors                    # which listed models hold this file
-pf seed Qwen/Qwen3-0.6B                              # seed it, or package, submit and seed it
-pf seed --hf-cache                                   # every complete model in the Hugging Face cache
-pf seed --from-cache [--comfyui DIR]                 # listed torrents from HF/Ollama/ComfyUI files
-pf seed --update-per-file                            # per-file swarms for models you already seed
-pf seed --upgrade [org/model | --mine]               # move v1 torrents to hybrid ones
-pf submit --repo org/model ./model --dry-run         # build and show a submission, send nothing
-pf restore ~/qBittorrent/BT_backup                   # put missing .torrent metadata back
+pf download org/model                        # into the Hugging Face cache (--local-dir DIR for a folder)
+pf download magnet|infohash                  # raw target: the magnet's own trackers and web seeds (bare infohash: DHT only)
+pf download org/model --file config.json     # one file only, repeatable (--no-upload, --no-dht, --max-download-rate 20)
+pf seed org/model [FOLDER]                   # seed a model, submitting it after seeding if Pirate Face doesn't list it
+pf seed magnet|infohash FOLDER               # raw target; FOLDER required, no submit
+pf seed --hf-cache                           # every complete model in the Hugging Face cache, asking per model
+pf seed --from-cache                         # seed already-listed torrents from cached files (qBittorrent or spill)
+pf seed --comfyui DIR                        # also hash ComfyUI weight files, matched by content hash (implies --from-cache)
+pf seed --upgrade [repo]                     # relist v1 torrents as hybrid v1+v2 (per-file swarms); or switch to replacements
+pf seed --update-trackers                    # add your seeding tracker to torrents already seeding
+pf seed --per-file                           # one swarm per shared file (1 MiB+), on by default (--no-per-file to turn off)
+pf seed --budget 200G                        # download and seed the most-needed model files, in a dedicated folder
+                                             # (pf smart-seed --budget 200G is the same command)
+pf submit --repo org/model FOLDER            # package and submit a folder (--dry-run to preview; still writes the output folder)
+pf work                                      # build torrents for queued model requests, streamed from Hugging Face
+pf work --hashing-threads 3                  # stream and hash up to three files of the same model at once
+pf restore PATH                              # upload .torrent files to fix a listing whose magnet stalls (prompts first; -y skips it)
+pf index [--sync]                            # the cached magnet index: what it holds, and mirror the newest build
+pf find-model FILE                           # which listed models hold this file (sha256)
+pf keep publish|resolve                      # a model's magnet on the DHT, found by its repo id
+pf origin <path...>                          # where local files came from (--index for a trust-index.jsonl.gz offline)
+pf dedupe                                    # duplicate Hugging Face cache blobs (--apply to hardlink, default dry run)
 ```
+
+`pf <command> --help` lists every flag.
 
 Seeding is done by your own torrent client: Transmission (RPC on), qBittorrent (Web UI on) or spill.
 Per-file swarms, `--from-cache` and `--upgrade` need BitTorrent v2, so qBittorrent or spill.
@@ -62,6 +72,27 @@ Fallbacks:
   the only check, and the CLI says so.
 - Repos that only Pirate Face has (`hf: false`) are planned from the listing.
 - Gated repos still need accepted terms on Hugging Face. The swarm is never a way around a licence.
+
+### Differences from the Python client
+
+Parity target: upstream `pirateface_cli` at commit `3470e25` (2026-12-14).
+
+- `pf submit` does not add per-file swarms; only `pf seed` does.
+- The in-process engine (librqbit, used by `download` and smart-seed) joins hybrid torrents by their v1
+  infohash. v2-only swarms run only in an external client (qBittorrent or spill).
+- Modes Python limits to qBittorrent (`--from-cache`, `--upgrade`, per-file swarms, `index --add`) also
+  work with spill.
+- `pf download` adds `--max-workers N` (files at once) and `-q/--quiet`.
+- Smart-seed skips v2-only plan entries with a message, re-adds the files it holds after a restart
+  (Python stops seeding them), and does not use web seeds.
+- `pf keep` talks to the DHT over IPv4 only, prints the published time in UTC, and with `PF_NO_DHT`
+  answers at once instead of timing out.
+- `pf dedupe` runs on Linux and macOS only, and its default cache also honours `HF_HOME`.
+- Paths a site job or torrent supplies are checked before use (`pf work`, `pf keep`), and malformed
+  site answers end in an `error:` line instead of a traceback.
+- Error text that comes from a library (JSON parsing, connection failures) is worded differently.
+- Python's `huggingface_hub` hook, which reroutes `hf download` through the swarm, has no equivalent:
+  Rust callers use the library API below.
 
 ### Environment
 
@@ -142,13 +173,9 @@ let out = pf.download(&pirateface::download::Request {
 // as a local range source instead of HTTP.
 ```
 
-MSRV: with `torrent` enabled, this crate needs Rust 1.85 (librqbit is edition 2024). turbospark's MSRV
-is 1.82, so there are three options:
-
-- Depend on `pirateface` without `torrent`. You still get web seed plus Hugging Face, with the same
-  verification and cache layout.
-- Enable `torrent` only in turbospark's CLI crate.
-- Raise turbospark's MSRV to 1.85.
+MSRV: Rust 1.100, whatever features are enabled (`rust-version` applies to the whole crate). If
+turbospark's MSRV is older, either depend on `pirateface` only from turbospark's CLI crate, or raise
+turbospark's MSRV to 1.100.
 
 Do not call the blocking client from inside an async runtime. Use `Downloader` there.
 

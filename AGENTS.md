@@ -18,9 +18,16 @@ behavior unless there is a stated reason not to. Known deliberate differences:
 
 - `pf submit` does not add per-file swarms; only `pf seed` does (`Seeder::per_file`).
 - librqbit joins hybrid torrents by their v1 infohash; v2-only swarms run only in external clients
-  (qBittorrent or spill).
+  (qBittorrent or spill). Smart-seed skips v2-only plan entries with a message.
+- Site-provided paths are checked (`util/paths.rs`) before use everywhere, including `pf work` jobs
+  and `pf keep` file lists; Python trusts some of them.
+- Smart-seed re-adds held torrents after a restart and removes a torrent from the session before
+  evicting its files.
+- `pf keep` uses its own KRPC client (`src/dht/`, IPv4, read-only nodes) because librqbit has no BEP 44.
+- `pf dedupe` is Unix-only (no inode or link-count API on stable Windows without new dependencies).
 
-Not ported yet: `work`, smart-seed (fleet), `keep` (BEP 44), `dedupe`, `origin`.
+The README section "Differences from the Python client" is the user-facing list; keep both in step.
+Every Python command and flag is ported (parity target: upstream `3470e25`).
 
 ## Commands
 
@@ -36,8 +43,9 @@ scripts/check-lines.sh
 cargo deny check
 ```
 
-CI sets `RUSTFLAGS=-D warnings`, so a warning anywhere is a failure. MSRV is 1.85 (librqbit is
-edition 2024); CI checks it with `cargo +1.85 check --all-features`.
+CI sets `RUSTFLAGS=-D warnings`, so a warning anywhere is a failure. MSRV is 1.100 (current stable
+when it was set). Raising it also turns on clippy lints for newer features, so
+expect clippy fixes with any bump. CI checks it with `cargo +1.100 check --all-features`.
 
 ## Layout
 
@@ -56,6 +64,10 @@ edition 2024); CI checks it with `cargo +1.85 check --all-features`.
 | `src/seed/` | `pf seed` and `pf submit`; `per_file/`, `upgrade.rs`, `hf_cache.rs`, `from_cache/` |
 | `src/account.rs`, `src/prompt.rs` | API key storage and the `Ask` prompt abstraction |
 | `src/restore.rs` | `pf restore` |
+| `src/work/` | `pf work`: lease loop, streamed Hugging Face source, resumable hashing, checkpoints |
+| `src/fleet/` | Smart Seeding (`pf smart-seed`, `pf seed --budget`; feature `torrent`) |
+| `src/keep/`, `src/dht/` | `pf keep` and its KRPC / BEP 44 client |
+| `src/dedupe/`, `src/origin/` | `pf dedupe` and `pf origin` |
 | `src/blocking.rs` | Sync facade (feature `blocking`) |
 | `src/cli/` | clap definitions and command wiring (feature `cli`); keep logic in the library |
 | `tests/` | Integration tests; `tests/common/mod.rs` builds a `Config` aimed at mock servers |

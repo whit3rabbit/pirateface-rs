@@ -31,12 +31,11 @@ async fn meta_for(dl: &Downloader, magnet: &Magnet) -> Result<TorrentMeta> {
         .as_deref()
         .ok_or_else(|| Error::Invalid("index magnet without a v1 hash".into()))?;
     let cached = dl.config.torrents_dir().join(format!("{v1}.torrent"));
-    if let Ok(data) = std::fs::read(&cached) {
-        if let Ok(m) = TorrentMeta::parse(&data) {
-            if m.info_hash_v1 == v1 {
-                return Ok(m);
-            }
-        }
+    if let Ok(data) = std::fs::read(&cached)
+        && let Ok(m) = TorrentMeta::parse(&data)
+        && m.info_hash_v1 == v1
+    {
+        return Ok(m);
     }
     let meta = dl.swarm().await?.metadata(magnet).await?;
     if meta.info_hash_v1 != v1 {

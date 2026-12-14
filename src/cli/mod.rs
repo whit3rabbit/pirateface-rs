@@ -2,25 +2,33 @@
 
 mod ask;
 mod download;
+mod fleet;
 mod index;
+mod keep;
+mod misc;
 mod render;
 mod seed;
 mod upload;
+mod work;
 
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
 
-const ABOUT: &str = "Get a model from Pirate Face seeders, checked against Hugging Face, with Hugging Face as the fallback.
+const ABOUT: &str = "Get a model, seed it, then add the layers the swarm can use.
 
   pf download <repo|magnet>    swarm, then Hugging Face -- or the DHT from a magnet
-  pf seed <repo|magnet> [DIR]  seed it on Pirate Face, or submit it and seed it
-  pf seed --hf-cache|--from-cache|--update-per-file|--upgrade|--update-trackers
-                               seed in bulk, add per-file swarms, move v1 torrents to hybrid
-  pf submit --repo R DIR       package a folder and submit the listing
-  pf restore PATH...           put a missing .torrent back on a listing
-  pf index [--sync|--add]      show the cached magnet index, mirror it, or add it to a client
-  pf find-model FILE           what listed models hold this file (sha256)";
+  pf seed <repo|magnet>        seed the listing, or submit it -- a magnet or infohash, no site
+  pf seed --update-per-file    per-file swarms for what you already seed
+  pf seed --upgrade org/model  v1 only becomes hybrid v1+v2
+  pf work --once               one queued model, from Hugging Face
+  pf seed --budget SIZE        pledge disk; seed the most-needed files (pf smart-seed)
+  pf restore PATH              put a .torrent back on a listing
+  pf index [--sync|--add]      show the cached index, mirror it, or add it to a torrent client
+  pf keep publish|resolve      a magnet pointer on the DHT, found by repo id
+  pf find-model FILE           what listed models hold this file (sha256)
+  pf origin <path...>          where local model files came from (--index for offline)
+  pf dedupe                    find duplicate Hugging Face cache blobs (--apply to hardlink)";
 
 #[derive(Parser)]
 #[command(name = "pf", version, about = ABOUT, long_about = None)]
@@ -37,12 +45,39 @@ enum Command {
     Seed(seed::Args),
     /// Package a folder and submit the listing (hybrid torrent, checked against Hugging Face).
     Submit(upload::SubmitCli),
+    /// Build the next queued model, streamed from Hugging Face.
+    ///
+    /// Leases one queued model from Pirate Face, streams its files from Hugging Face through memory,
+    /// builds the hybrid torrent and submits it. No model bytes are written to disk; a private
+    /// checkpoint stores hashes and progress so an interrupted run can resume. Loops until stopped
+    /// (Ctrl-C).
+    Work(work::Args),
+    /// Pledge a disk budget; download and seed the most-needed model files.
+    #[command(long_about = fleet::ABOUT)]
+    SmartSeed(fleet::Args),
     /// Put a missing .torrent back on a listing (only the info dict is sent).
     Restore(upload::RestoreCli),
     /// The cached magnet index: what lets a download start while Pirate Face is down.
     Index(index::IndexArgs),
     /// What listed model does this local file belong to (sha256, files of 1 MiB or more).
     FindModel(index::FindArgs),
+    /// Find duplicate Hugging Face cache blobs (shared store vs old per-repo blobs).
+    ///
+    /// Reports per-repo cache blobs whose content is already in the cross-repo shared blob store,
+    /// and with --apply hardlinks them onto the shared blobs. Dry run by default.
+    Dedupe(misc::DedupeArgs),
+    /// Report where local files came from (sha256, Level-1 origin).
+    ///
+    /// Hashes each file (file or directory, recursive) to sha256 and reports where each file came
+    /// from: HF, ModelScope, Ollama or lab. Default: the site's trust API. --index: fully offline,
+    /// no network.
+    Origin(misc::OriginArgs),
+    /// Publish or find a model's magnet on the DHT by its repo id.
+    ///
+    /// A pointer from a repo id to a torrent, stored on the BitTorrent DHT (BEP 44) under a key
+    /// anyone can derive from the id. It keeps a model findable after it leaves Hugging Face. Anyone
+    /// can write it; your torrent client checks every piece against the infohash it names.
+    Keep(keep::Args),
 }
 
 async fn run(cli: Cli) -> anyhow::Result<ExitCode> {
@@ -50,9 +85,14 @@ async fn run(cli: Cli) -> anyhow::Result<ExitCode> {
         Command::Download(args) => download::run(args).await,
         Command::Seed(args) => seed::run(args).await,
         Command::Submit(args) => upload::submit(args).await,
+        Command::Work(args) => work::run(args).await,
+        Command::SmartSeed(args) => fleet::run(args).await,
         Command::Restore(args) => upload::restore(args).await,
         Command::Index(args) => index::index(args).await,
         Command::FindModel(args) => index::find_model(args).await,
+        Command::Dedupe(args) => misc::dedupe(args).await,
+        Command::Origin(args) => misc::origin(args).await,
+        Command::Keep(args) => keep::run(args).await,
     }
 }
 

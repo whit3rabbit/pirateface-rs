@@ -26,10 +26,18 @@ binaries are `pf` and `pirateface`.
 - Hybrid v1+v2 torrent builder matching the site's packing spec.
 - `blocking` feature: a synchronous client for callers without an async runtime.
 - Hidden prompt for the Pirate Face key (rpassword); the key file is saved with mode 0600.
-
-### Not yet ported
-
-`work`, smart-seed, `keep`, `dedupe` and `origin` from the Python client.
+- MSRV is Rust 1.100 (`atoi` 3.1, pulled in through librqbit, needs at least 1.86).
+- `pf work`: lease a queued model, stream it from Hugging Face through memory, build and submit the
+  hybrid torrent. Resumable checkpoints are compatible with the Python client's.
+- `pf smart-seed --budget SIZE` (also `pf seed --budget SIZE`): download and seed the most-needed
+  model files in a dedicated folder, with `--dir`, `--max-down` and `--max-up`.
+- `pf keep publish|resolve`: a repo id's magnet pointer on the DHT (BEP 44), over a built-in KRPC
+  client.
+- `pf origin`: where local files came from, via the site's trust API or an offline
+  `trust-index.jsonl.gz` (`--index`).
+- `pf dedupe`: find Hugging Face cache blobs duplicated in the shared store; `--apply` hardlinks them.
+- `pf seed --per-file` (the explicit form of the default), matching the Python flag.
+- Every command and flag of the Python client now exists; README lists the deliberate differences.
 
 ## 0.1.0
 

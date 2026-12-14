@@ -73,10 +73,11 @@ pub fn huggingface(root: &Path) -> (Snapshots, Blobs) {
                 .unwrap_or_default()
                 .to_string_lossy()
                 .to_lowercase();
-            if is_sha256(&name) && blob.is_file() {
-                if let Ok(real) = std::fs::canonicalize(&blob) {
-                    blobs.entry(name).or_insert(real);
-                }
+            if is_sha256(&name)
+                && blob.is_file()
+                && let Ok(real) = std::fs::canonicalize(&blob)
+            {
+                blobs.entry(name).or_insert(real);
             }
         }
         for snap in entries(&repo_dir.join("snapshots")) {
@@ -197,10 +198,9 @@ pub fn comfyui(root: &Path, hasher: &mut Hasher) -> Blobs {
             } else if meta.is_file()
                 && p.file_name()
                     .is_some_and(|n| WEIGHT.is_match(&n.to_string_lossy()))
+                && let Some(h) = hasher.sha(&p)
             {
-                if let Some(h) = hasher.sha(&p) {
-                    blobs.entry(h).or_insert(p);
-                }
+                blobs.entry(h).or_insert(p);
             }
         }
     }

@@ -118,6 +118,11 @@ pub fn hf_token() -> Option<String> {
         .filter(|s| !s.is_empty())
 }
 
+/// Base URL for the trust API behind `pf origin` (`PF_API_BASE`); unset means `PF_API`.
+pub fn trust_api_base() -> Option<String> {
+    env_nonempty("PF_API_BASE").map(|v| v.trim_end_matches('/').to_owned())
+}
+
 fn listen_port(value: &str) -> u16 {
     // PF_LISTEN is libtorrent's "0.0.0.0:0,[::]:0" form; librqbit takes a single port.
     value

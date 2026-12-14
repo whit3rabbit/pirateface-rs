@@ -153,11 +153,11 @@ impl<'a> Seeder<'a> {
             Some(s) => package::link_existing(s, &target, &paths)?,
             None => 0,
         };
-        if have > 0 {
-            if let Err(e) = self.recheck_linked(&data, &save_dir, &v1).await {
-                package::clear_links(&target);
-                return Err(e);
-            }
+        if have > 0
+            && let Err(e) = self.recheck_linked(&data, &save_dir, &v1).await
+        {
+            package::clear_links(&target);
+            return Err(e);
         }
         std::fs::create_dir_all(&out).map_err(|e| Error::io(&out, e))?;
         let torrent_path = out.join(format!("{name}.torrent"));

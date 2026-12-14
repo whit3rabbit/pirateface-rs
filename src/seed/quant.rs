@@ -106,12 +106,12 @@ fn v1_span(info: &Value, parts: &[&str], plen: u64) -> Option<(u64, u64, bool)> 
             .filter_map(Value::as_str)
             .collect();
         if path == parts {
-            if len % plen != 0 && !padded_after && after.is_some() {
+            if !len.is_multiple_of(plen) && !padded_after && after.is_some() {
                 return None;
             }
             return Some((start, pieces_of(len), padded_after));
         }
-        if len % plen != 0 && !padded_after {
+        if !len.is_multiple_of(plen) && !padded_after {
             return None;
         }
         start += pieces_of(len);

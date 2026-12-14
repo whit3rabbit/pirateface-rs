@@ -144,10 +144,10 @@ pub fn license_id(card: &Value, l: &Value) -> String {
             .flatten()
             .any(|n| n.as_str() == Some(name.as_str()))
     });
-    if found.iter().any(|f| f == "other") {
-        if let Some(id) = named.and_then(|x| x["id"].as_str()) {
-            found.push(id.to_owned());
-        }
+    if found.iter().any(|f| f == "other")
+        && let Some(id) = named.and_then(|x| x["id"].as_str())
+    {
+        found.push(id.to_owned());
     }
     license_ids(l)
         .into_iter()

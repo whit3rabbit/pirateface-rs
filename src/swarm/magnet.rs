@@ -103,10 +103,10 @@ pub async fn download_magnet(
         source: Source::Swarm,
         size: total,
     });
-    if let Some(path) = save_torrent {
-        if let Err(e) = crate::util::atomic::write_bytes(&path, &meta.info_only_torrent(), None) {
-            (dl.events)(Event::Note(format!("no .torrent saved: {e}")));
-        }
+    if let Some(path) = save_torrent
+        && let Err(e) = crate::util::atomic::write_bytes(&path, &meta.info_only_torrent(), None)
+    {
+        (dl.events)(Event::Note(format!("no .torrent saved: {e}")));
     }
     Ok(top)
 }

@@ -66,6 +66,25 @@ fn read_block(r: &mut dyn Read, buf: &mut [u8]) -> std::io::Result<usize> {
     Ok(n)
 }
 
+/// An interrupted file's state at a piece boundary: bytes hashed so far (a whole number of pieces), its
+/// v1 piece hashes and its v2 piece roots. pf work resumes a network stream there instead of from byte 0.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Resume {
+    pub offset: u64,
+    pub v1: Vec<u8>,
+    pub roots: Vec<u8>,
+}
+
+/// Called at each piece boundary with (bytes so far, this file's v1 piece hashes, its v2 piece roots).
+pub type OnPiece<'a> = &'a mut dyn FnMut(u64, &[u8], &[u8]) -> std::io::Result<()>;
+
+/// Where a resumable hash starts and who hears about each finished piece.
+#[derive(Default)]
+pub struct Resumed<'a> {
+    pub from: Option<Resume>,
+    pub on_piece: Option<OnPiece<'a>>,
+}
+
 /// Hash one file. `padded`: a multi-file torrent, where a pad follows any file not ending on a piece.
 pub fn hash_file(
     r: &mut dyn Read,
@@ -73,7 +92,30 @@ pub fn hash_file(
     piece_pad: Hash,
     padded: bool,
     keep_sum: bool,
+    blocks: Option<&mut dyn Write>,
+) -> std::io::Result<FileHashed> {
+    hash_file_from(
+        r,
+        plen,
+        piece_pad,
+        padded,
+        keep_sum,
+        blocks,
+        Resumed::default(),
+    )
+}
+
+/// `hash_file`, resumed from a saved piece boundary (`r` then yields the bytes after it). A whole-file
+/// sha256 cannot resume, so `keep_sum` is refused with one; the caller keeps its own resumable hash.
+/// The block writer is flushed before each `on_piece`, so a checkpoint never counts hashes still buffered.
+pub fn hash_file_from(
+    r: &mut dyn Read,
+    plen: u64,
+    piece_pad: Hash,
+    padded: bool,
+    keep_sum: bool,
     mut blocks: Option<&mut dyn Write>,
+    resumed: Resumed<'_>,
 ) -> std::io::Result<FileHashed> {
     let per_piece = (plen as usize) / BLOCK;
     let mut v1 = V1Pieces {
@@ -84,6 +126,24 @@ pub fn hash_file(
     };
     let mut whole = keep_sum.then(Sha256::new);
     let (mut size, mut leaves, mut piece_roots) = (0u64, Vec::new(), Vec::<Hash>::new());
+    let Resumed { from, mut on_piece } = resumed;
+    if let Some(from) = from {
+        let pieces = from.offset / plen;
+        let ok = !keep_sum
+            && from.offset % plen == 0
+            && from.v1.len() as u64 == pieces * 20
+            && from.roots.len() as u64 == pieces * 32;
+        if !ok {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "the saved piece state does not fit this file",
+            ));
+        }
+        size = from.offset;
+        v1.done = from.v1;
+        // The length check above leaves no remainder.
+        piece_roots = from.roots.as_chunks::<32>().0.to_vec();
+    }
     let mut buf = vec![0u8; BLOCK];
     loop {
         let n = read_block(r, &mut buf)?;
@@ -104,6 +164,12 @@ pub fn hash_file(
         if leaves.len() == per_piece {
             piece_roots.push(merkle(&leaves, ZERO));
             leaves.clear();
+            if let Some(cb) = on_piece.as_mut() {
+                if let Some(w) = blocks.as_mut() {
+                    w.flush()?;
+                }
+                cb(size, &v1.done, &piece_roots.concat())?;
+            }
         }
         if n < BLOCK {
             break;

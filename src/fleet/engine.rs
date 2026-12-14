@@ -1,0 +1,331 @@
+//! Downloading a plan's files with the in-process engine (librqbit), aimed at the Smart Seeding
+//! directory. Each model's torrent is added once with its file list refused or accepted exactly as a
+//! listed torrent's would be, only the selected files are wanted, and the torrent stays in the session
+//! so it seeds what was downloaded. Pieces are checked against the torrent's v1 piece hashes by the
+//! engine before a file counts as complete.
+//!
+//! librqbit joins hybrid torrents by their v1 infohash: a plan entry with a 64-hex infohash is joined
+//! only when the site's .torrent for the repo carries that v2 hash (and so its v1); a v2-only swarm is
+//! skipped with a message, never faked.
+
+use std::collections::{HashMap, HashSet};
+use std::future::Future;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+
+use librqbit::api::TorrentIdOrHash;
+use librqbit::{AddTorrent, AddTorrentOptions, AddTorrentResponse, ManagedTorrent};
+use tokio::sync::OnceCell;
+
+use super::heartbeat::Live;
+use super::plan::{Plan, PlanFile, PlanModel};
+use super::store::HeldFile;
+use super::{Msg, Sink, TAG};
+use crate::api::{SiteAnswer, SiteClient, TRACKERS};
+use crate::config::Config;
+use crate::error::{Error, Result};
+use crate::swarm::{Swarm, engine};
+use crate::torrent::{Magnet, TorrentMeta};
+
+/// One model's files placed in the Smart Seeding directory.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Fetched {
+    /// The folder the torrent writes under the Smart Seeding directory.
+    pub torrent_name: String,
+    pub placed: Vec<PlanFile>,
+}
+
+/// One model's files could not all be fetched this cycle. Nothing held is deleted; what did arrive
+/// is carried so it is recorded (whole files as held, partly written files as partials).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct FetchError {
+    pub message: String,
+    pub torrent_name: Option<String>,
+    pub placed: Vec<PlanFile>,
+    /// Files with some bytes on disk, and that on-disk size.
+    pub partials: Vec<(PlanFile, i64)>,
+}
+
+impl FetchError {
+    pub fn new(message: impl Into<String>) -> Self {
+        FetchError {
+            message: message.into(),
+            ..FetchError::default()
+        }
+    }
+}
+
+/// What the runner needs from a BitTorrent engine. The live one is `LiveEngine`; tests use a fake.
+pub trait Engine {
+    /// Download `files` of `model`; `held` is the manifest, so files already held stay seeded.
+    fn fetch(
+        &self,
+        model: &PlanModel,
+        files: &[PlanFile],
+        held: &[HeldFile],
+    ) -> impl Future<Output = Result<Fetched, FetchError>>;
+    /// Stop seeding the torrent the plan names by `infohash`; its files stay where they are.
+    fn release(&self, infohash: &str) -> impl Future<Output = ()>;
+    /// Seed every held torrent that is not in the session yet (after a restart or an eviction).
+    /// Returns one message per torrent that could not be started.
+    fn seed_held(&self, held: &[HeldFile]) -> impl Future<Output = Vec<String>>;
+    /// Live per-file rates and progress for the heartbeat.
+    fn live(&self, entries: &[HeldFile], plan: Option<&Plan>) -> Live;
+}
+
+#[derive(Clone)]
+pub(super) struct Open {
+    pub handle: Arc<ManagedTorrent>,
+    pub meta: Arc<TorrentMeta>,
+}
+
+pub struct LiveEngine {
+    pub(super) config: Arc<Config>,
+    pub(super) fleet_dir: PathBuf,
+    site: Arc<SiteClient>,
+    pub(super) sink: Sink,
+    swarm: OnceCell<Swarm>,
+    metas: Mutex<HashMap<String, Arc<TorrentMeta>>>,
+    /// Torrents in the session, by the infohash the plan names.
+    pub(super) open: Mutex<HashMap<String, Open>>,
+    bannered: Mutex<HashSet<String>>,
+}
+
+fn lower_hex(s: &str, len: usize) -> bool {
+    s.len() == len && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+impl LiveEngine {
+    /// The engine starts its session on first use: a node whose plan never arrives never listens.
+    pub fn new(config: Arc<Config>, fleet_dir: PathBuf, site: Arc<SiteClient>, sink: Sink) -> Self {
+        LiveEngine {
+            config,
+            fleet_dir,
+            site,
+            sink,
+            swarm: OnceCell::new(),
+            metas: Mutex::new(HashMap::new()),
+            open: Mutex::new(HashMap::new()),
+            bannered: Mutex::new(HashSet::new()),
+        }
+    }
+
+    pub(super) fn out(&self, line: String) {
+        (self.sink)(Msg::Out(line));
+    }
+
+    pub(super) fn first_banner(&self, repo: &str) -> bool {
+        self.bannered
+            .lock()
+            .map(|mut b| b.insert(repo.to_owned()))
+            .unwrap_or(false)
+    }
+
+    pub(super) async fn swarm(&self) -> Result<&Swarm> {
+        let config = self.config.clone();
+        self.swarm
+            .get_or_try_init(|| async move { Swarm::new(config).await })
+            .await
+    }
+
+    async fn site_torrent(&self, repo: &str) -> Option<Vec<u8>> {
+        let Ok(SiteAnswer::Found(entry)) = self.site.lookup(repo, None).await else {
+            return None;
+        };
+        self.site
+            .torrent_bytes(entry.torrent.as_deref()?)
+            .await
+            .ok()
+            .flatten()
+    }
+
+    /// The torrent's file list for a plan entry, refused before any piece is wanted when a path could
+    /// leave its folder. The site's .torrent first, so no peer has to be waited on; else the DHT.
+    /// Errors are the message the user sees.
+    pub(super) async fn meta(
+        &self,
+        repo: &str,
+        infohash: &str,
+    ) -> Result<Arc<TorrentMeta>, String> {
+        if let Some(m) = self
+            .metas
+            .lock()
+            .ok()
+            .and_then(|m| m.get(infohash).cloned())
+        {
+            return Ok(m);
+        }
+        let v1 = if lower_hex(infohash, 40) {
+            Some(infohash.to_owned())
+        } else if lower_hex(infohash, 64) {
+            None
+        } else {
+            return Err(format!(
+                "{infohash} is not a v1 (40-hex) or v2 (64-hex) infohash"
+            ));
+        };
+        let matches = |m: &TorrentMeta| {
+            m.info_hash_v1 == infohash || m.info_hash_v2.as_deref() == Some(infohash)
+        };
+        let mut found = None;
+        if let Some(data) = self.site_torrent(repo).await {
+            match TorrentMeta::parse(&data) {
+                Ok(m) if matches(&m) => found = Some(m),
+                Err(e @ Error::Unsafe(_)) => return Err(format!("{repo}: {e}")),
+                _ => {}
+            }
+        }
+        let meta = match (found, v1) {
+            (Some(m), _) => m,
+            (None, None) => {
+                return Err(format!(
+                    "{repo}: {infohash} is a v2-only infohash and the site has no .torrent naming it; \
+                     this engine joins torrents by their v1 infohash, so it is skipped"
+                ));
+            }
+            (None, Some(v1)) => {
+                let swarm = self.swarm().await.map_err(|e| format!("{repo}: {e}"))?;
+                let magnet = Magnet {
+                    v1: Some(v1),
+                    trackers: TRACKERS.iter().map(|t| t.to_string()).collect(),
+                    ..Magnet::default()
+                };
+                swarm
+                    .metadata(&magnet)
+                    .await
+                    .map_err(|e| format!("{repo}: {e}"))?
+            }
+        };
+        let meta = Arc::new(meta);
+        if let Ok(mut m) = self.metas.lock() {
+            m.insert(infohash.to_owned(), meta.clone());
+        }
+        Ok(meta)
+    }
+
+    /// The torrent in the session with exactly `wanted` selected, added on first use.
+    pub(super) async fn open_with(
+        &self,
+        infohash: &str,
+        meta: &Arc<TorrentMeta>,
+        wanted: &HashSet<usize>,
+    ) -> Result<Arc<ManagedTorrent>> {
+        let swarm = self.swarm().await?;
+        let existing = self.open.lock().ok().and_then(|o| o.get(infohash).cloned());
+        let handle = match existing {
+            Some(o) => o.handle,
+            None => {
+                let mut trackers = Vec::new();
+                for t in meta.trackers.iter().map(String::as_str).chain(TRACKERS) {
+                    if !trackers.iter().any(|x: &String| x == t) {
+                        trackers.push(t.to_owned());
+                    }
+                }
+                let mut only: Vec<usize> = wanted.iter().copied().collect();
+                only.sort_unstable();
+                let opts = AddTorrentOptions {
+                    only_files: Some(only),
+                    overwrite: true,
+                    output_folder: Some(
+                        self.fleet_dir
+                            .join(&meta.name)
+                            .to_string_lossy()
+                            .into_owned(),
+                    ),
+                    trackers: Some(trackers),
+                    ..AddTorrentOptions::default()
+                };
+                let resp = swarm
+                    .session()
+                    .add_torrent(AddTorrent::from_bytes(meta.info_only_torrent()), Some(opts))
+                    .await
+                    .map_err(engine)?;
+                let (handle, fresh) = match resp {
+                    AddTorrentResponse::Added(_, h) => (h, true),
+                    AddTorrentResponse::AlreadyManaged(_, h) => (h, false),
+                    AddTorrentResponse::ListOnly(_) => {
+                        return Err(engine("the engine did not start the torrent"));
+                    }
+                };
+                if let Ok(mut o) = self.open.lock() {
+                    o.insert(
+                        infohash.to_owned(),
+                        Open {
+                            handle: handle.clone(),
+                            meta: meta.clone(),
+                        },
+                    );
+                }
+                if fresh {
+                    return Ok(handle);
+                }
+                handle
+            }
+        };
+        // librqbit refuses a new file selection while the torrent is still initializing.
+        handle.wait_until_initialized().await.map_err(engine)?;
+        swarm
+            .session()
+            .update_only_files(&handle, wanted)
+            .await
+            .map_err(engine)?;
+        Ok(handle)
+    }
+
+    /// Drop a torrent from the session, keeping its files. A torrent another plan infohash still
+    /// names (a v1 and its v2 alias) stays.
+    pub(super) async fn drop_torrent(&self, infohash: &str) {
+        let Some(gone) = self.open.lock().ok().and_then(|mut o| {
+            let gone = o.remove(infohash)?;
+            let shared = o.values().any(|x| Arc::ptr_eq(&x.handle, &gone.handle));
+            (!shared).then_some(gone)
+        }) else {
+            return;
+        };
+        if let Ok(swarm) = self.swarm().await {
+            let _ = swarm
+                .session()
+                .delete(TorrentIdOrHash::Id(gone.handle.id()), false)
+                .await;
+        }
+    }
+
+    /// File indices in `meta` of the complete held files of one torrent.
+    pub(super) fn held_indices(
+        meta: &TorrentMeta,
+        infohash: &str,
+        held: &[HeldFile],
+    ) -> HashSet<usize> {
+        held.iter()
+            .filter(|e| !e.partial && e.infohash == infohash)
+            .filter_map(|e| meta.file(&e.path).map(|f| f.index))
+            .collect()
+    }
+}
+
+impl Engine for LiveEngine {
+    async fn fetch(
+        &self,
+        model: &PlanModel,
+        files: &[PlanFile],
+        held: &[HeldFile],
+    ) -> Result<Fetched, FetchError> {
+        self.fetch_files(model, files, held).await
+    }
+
+    async fn release(&self, infohash: &str) {
+        self.drop_torrent(infohash).await;
+    }
+
+    async fn seed_held(&self, held: &[HeldFile]) -> Vec<String> {
+        self.seed(held).await
+    }
+
+    fn live(&self, entries: &[HeldFile], plan: Option<&Plan>) -> Live {
+        self.snapshot(entries, plan)
+    }
+}
+
+pub(super) fn tag(line: impl std::fmt::Display) -> String {
+    format!("{TAG} {line}")
+}

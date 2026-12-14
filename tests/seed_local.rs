@@ -33,7 +33,7 @@ fn tr() -> Vec<String> {
 fn fold(mut h: [u8; 32], mut index: usize, siblings: &[u8]) -> [u8; 32] {
     for s in siblings.chunks(32) {
         let mut d = Sha256::new();
-        if index % 2 == 0 {
+        if index.is_multiple_of(2) {
             d.update(h);
             d.update(s);
         } else {
@@ -223,10 +223,10 @@ fn piece_hashes_tell_which_copy_a_folder_holds() {
     );
     // Without v2 hashes the v1 pieces (with BEP 47 pads) decide.
     let mut v1 = torrent.clone();
-    if let Value::Dict(top) = &mut v1 {
-        if let Some(Value::Dict(info)) = top.get_mut(&b"info"[..]) {
-            info.remove(&b"file tree"[..]);
-        }
+    if let Value::Dict(top) = &mut v1
+        && let Some(Value::Dict(info)) = top.get_mut(&b"info"[..])
+    {
+        info.remove(&b"file tree"[..]);
     }
     assert_eq!(
         quant::piece_agrees(&v1, "model.safetensors", &src),

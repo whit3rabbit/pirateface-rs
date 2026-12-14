@@ -5,6 +5,7 @@
 mod listing;
 pub mod models;
 mod read;
+mod trust;
 mod write;
 
 use std::collections::HashMap;
@@ -16,6 +17,7 @@ use reqwest::{Client, StatusCode};
 pub use listing::{Listing, ListingFile};
 pub use models::{Entry, FileRoot, FileRow, ListedFile, Quant, SiteAnswer, TorrentStatus};
 pub use read::older;
+pub use trust::MAX_HASHES_PER_CALL;
 
 use crate::config::{Config, MAX_TORRENT_BYTES};
 use crate::error::{Error, Result};

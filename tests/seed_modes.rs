@@ -8,20 +8,27 @@ use std::path::Path;
 
 use pirateface::api::{Entry, SiteClient};
 use pirateface::clients::{Client, QBittorrent};
-use pirateface::download::Downloader;
 use pirateface::prompt::Yes;
-use pirateface::seed::Seeder;
-use pirateface::seed::from_cache::sources::{Blobs, Hasher, Snapshots, huggingface};
+use pirateface::seed::from_cache::sources::{Blobs, Hasher, Snapshots};
 use pirateface::seed::from_cache::{candidate, coverage};
-use pirateface::seed::hf_cache::Status;
 use pirateface::seed::per_file::{Adder, biggest_file, local_files};
 use pirateface::torrent::TorrentMeta;
 use pirateface::torrent::hybrid::{Options, build};
 use serde_json::json;
 use sha2::{Digest, Sha256};
-use wiremock::matchers::{body_string_contains, method, path};
+use wiremock::matchers::path;
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
+// Only the symlink-based tests use these; on Windows they would be unused, and CI denies warnings.
+#[cfg(unix)]
+use pirateface::{
+    download::Downloader, seed::Seeder, seed::from_cache::sources::huggingface,
+    seed::hf_cache::Status,
+};
+#[cfg(unix)]
+use wiremock::matchers::{body_string_contains, method};
+
+#[cfg(unix)]
 const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
 const MIB: usize = 1 << 20;
 

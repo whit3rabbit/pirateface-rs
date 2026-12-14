@@ -1,0 +1,56 @@
+{
+ "Qwen/Qwen3-0.6B": {
+  "norm": "qwen/qwen3-0.6b",
+  "seed": "2106b0cfae45b3085cf172f59ef2f267dd0cf91dc82b32aca46aefac4a949b3d",
+  "pk": "28d9b533e3f1d9c762986cca7f32aea75e860a3e3cfba84308966512be198c1f",
+  "target": "b534b9b76ce4611f616f4cea9f57997cec88dedd",
+  "sig7": "ed46b88ef49a969ce5b0c4183f8983b7929c8fcb6fedee6fe975b0aff0246635447ff5693b3b6375c25cdb03de4a3a445ce12fcf789056ffd995424b08679405"
+ },
+ " https://HuggingFace.co/meta-llama/Llama-3.1-8B/ ": {
+  "norm": "meta-llama/llama-3.1-8b",
+  "seed": "6d8f17cd207ea7759535c8184ed0ee1d7dd1e2c1ffb00cd4294d3a1283240969",
+  "pk": "363d692cc62471f3e2c76b7194559832bf688ba89e71d228904f3f6e11dbb066",
+  "target": "c1e63823a2467b7ca288b4242bd47c37522e745f",
+  "sig7": "c83c077dc216475433099044a7ad1bdef911761c5d4dc876806846a099c19d6e0abec7d6f73834169f48e4f8723f53f2e39d2c7d07b1df77cf8c9c1718881f01"
+ },
+ "a/b": {
+  "norm": "a/b",
+  "seed": "d8462033393d9638ebe4c7faeb5663506d85a28767d32331e08a6f0b863d6af8",
+  "pk": "956d0526e99513bafbc4e816f9f640610a613569a21f7afb6820b97efd01dd45",
+  "target": "08d42f5b831e19c7fc30fdf315e29267be814619",
+  "sig7": "11e5ce4d230c4c930c2017357aaf3ec775d71a62a5cb1e706464416358ec33e31ec9ff2e2bcb56ca4d0a24b4bd59dbcc86d3abaf6c3ff4d1aacae1ec8692f904"
+ },
+ "Qwen": "Qwen is not a repo id (author/model)",
+ "a/b/c": "a/b/c is not a repo id (author/model)",
+ "-a/b": "-a/b is not a repo id (author/model)",
+ "https://huggingface.co/": "https://huggingface.co/ is not a repo id (author/model)",
+ "merge_empty": "{\"v\":1,\"repo\":\"qwen/qwen3-0.6b\",\"t\":[{\"ih\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"ih2\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"n\":\"Qwen3 0.6B é\",\"sz\":1503300328,\"f\":10,\"at\":1765000000,\"note\":\"hi\"}]}",
+ "e1": {
+  "ih": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "ih2": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "n": "Qwen3 0.6B é",
+  "sz": 1503300328,
+  "f": 10,
+  "at": 1765000000,
+  "note": "hi"
+ },
+ "stored": "{\"v\":1,\"repo\":\"qwen/qwen3-0.6b\",\"t\":[{\"ih\":\"0000000000000000000000000000000000000001\",\"n\":\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\",\"at\":1764999999},{\"ih\":\"0000000000000000000000000000000000000002\",\"n\":\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\",\"at\":1764999998},{\"ih\":\"0000000000000000000000000000000000000003\",\"n\":\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\",\"at\":1764999997},{\"ih\":\"0000000000000000000000000000000000000004\",\"n\":\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\",\"at\":1764999996},{\"ih\":\"0000000000000000000000000000000000000005\",\"n\":\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\",\"at\":1764999995},{\"ih\":\"0000000000000000000000000000000000000006\",\"n\":\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\",\"at\":1764999994},{\"ih\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"at\":5},{\"bad\":1},{\"ih\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\"},{\"ih\":\"\",\"at\":3}]}",
+ "merge_full": "{\"v\":1,\"repo\":\"qwen/qwen3-0.6b\",\"t\":[{\"ih\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"ih2\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"n\":\"Qwen3 0.6B é\",\"sz\":1503300328,\"f\":10,\"at\":1765000000,\"note\":\"hi\"},{\"ih\":\"0000000000000000000000000000000000000001\",\"n\":\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\",\"at\":1764999999},{\"ih\":\"0000000000000000000000000000000000000002\",\"n\":\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\",\"at\":1764999998},{\"ih\":\"\",\"at\":3}]}",
+ "merge_big": "{\"v\":1,\"repo\":\"qwen/qwen3-0.6b\",\"t\":[{\"ih\":\"cccccccccccccccccccccccccccccccccccccccc\",\"n\":\"yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy\",\"at\":1,\"note\":\"zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz\"}]}",
+ "merge_too_big": "this torrent's entry alone is over the 1000 bytes a DHT item can hold",
+ "odd": "{\"v\":true,\"repo\":\"qwen/qwen3-0.6b\",\"t\":[{\"ih\":\"\",\"at\":3},{\"ih2\":\"dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd\",\"sz\":true},{\"ih2\":\"dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd\",\"f\":0,\"x\":1},{\"ih\":null},{\"ih\":\"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee\",\"n\":\"éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé\"}]}",
+ "entries_odd": [
+  {
+   "ih": "",
+   "at": 3
+  },
+  {
+   "ih2": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+   "f": 0
+  }
+ ],
+ "magnet": "magnet:?xt=urn:btih:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&xt=urn:btmh:1220bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb&dn=Qwen%203/x_y.z~%20%C3%A9%26",
+ "bep44_pk": "77ff84905a91936367c01360803104f92432fcd904a43511876df5cdf3e7e548",
+ "bep44_target_salt": "411eba73b6f087ca51a3795d9c8c938d365e32c1",
+ "bep44_target": "4a533d47ec9c7d95b1ad75f576cffc641853b750"
+}

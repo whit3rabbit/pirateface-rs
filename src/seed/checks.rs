@@ -124,10 +124,10 @@ pub async fn check_hugging_face(
             "    could not read it from Hugging Face ({e}); the review team will check by hand"
         ),
     }
-    if hf_license == "-" {
-        if let Some(l) = license {
-            hf_license = l.to_owned();
-        }
+    if hf_license == "-"
+        && let Some(l) = license
+    {
+        hf_license = l.to_owned();
     }
     let mut revision = revision;
     if matched.is_some() {
@@ -263,10 +263,10 @@ pub fn request_body(p: BodyParts<'_>) -> Result<Value> {
         "reviewAcknowledged": true, "privacyAcknowledged": true, "termsAccepted": true,
     });
     // README.md is the model card the site shows for models not on Hugging Face (sent as is).
-    if std::fs::metadata(p.readme).is_ok_and(|m| m.is_file() && m.len() <= 200_000) {
-        if let Ok(text) = String::from_utf8(std::fs::read(p.readme).unwrap_or_default()) {
-            body["readme"] = Value::String(text);
-        }
+    if std::fs::metadata(p.readme).is_ok_and(|m| m.is_file() && m.len() <= 200_000)
+        && let Ok(text) = String::from_utf8(std::fs::read(p.readme).unwrap_or_default())
+    {
+        body["readme"] = Value::String(text);
     }
     if let Some(w) = p.web_seed {
         body["webSeed"] = Value::String(w.into());

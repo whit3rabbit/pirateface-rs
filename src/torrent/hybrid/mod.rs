@@ -16,7 +16,7 @@ use std::path::Path;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
-pub use hash::FileHashed;
+pub use hash::{FileHashed, OnPiece, Resume, Resumed, hash_file, hash_file_from};
 pub use walk::files_under;
 
 use crate::error::{Error, Result};
@@ -243,6 +243,42 @@ pub fn build_from(
         built.blocks = Some(join_blocks(&sources, block_files)?);
     }
     Ok(built)
+}
+
+/// The torrent from files already hashed (with `hash_file` / `hash_file_from`), `paths` in torrent
+/// order. The same checks and layout as `build_from`: pf work streams and hashes the files itself, so
+/// it can resume a file mid-way, then assembles here.
+pub fn assemble(
+    name: &str,
+    paths: &[Vec<String>],
+    hashed: &[FileHashed],
+    trackers: &[String],
+    plen: u64,
+) -> Result<Built> {
+    if paths.is_empty() || paths.len() != hashed.len() {
+        return Err(Error::Invalid("no files to put in the torrent".into()));
+    }
+    if trackers.is_empty() {
+        return Err(Error::Invalid(
+            "a torrent needs at least one tracker".into(),
+        ));
+    }
+    if !plen.is_power_of_two() || plen < merkle::BLOCK as u64 {
+        return Err(Error::Invalid(format!(
+            "piece length {plen} is not a power of two >= 16 KiB"
+        )));
+    }
+    if !paths.windows(2).all(|w| w[0] < w[1]) {
+        return Err(Error::Invalid("files are not in torrent order".into()));
+    }
+    let joined: Vec<String> = paths.iter().map(|p| p.join("/")).collect();
+    if let Some(why) = listing_problems(joined.iter().map(String::as_str))
+        .into_iter()
+        .next()
+    {
+        return Err(Error::Unsafe(format!("refusing to pack {why}")));
+    }
+    Ok(layout::assemble_paths(name, paths, hashed, trackers, plen))
 }
 
 /// One file of block hashes in torrent order, from the per-file files the workers wrote.

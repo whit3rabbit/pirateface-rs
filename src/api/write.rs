@@ -56,6 +56,64 @@ impl SiteClient {
         .await
     }
 
+    /// POST JSON for pf work's lease endpoints, where an empty answer (204) is an answer. Returns
+    /// (status, JSON or None for an empty body); never an error: no answer at all is status 0 with
+    /// {"error": "could not reach ..."}, so the work loop can pause and ask again instead of stopping.
+    pub async fn post_answer(
+        &self,
+        key: &str,
+        path: &str,
+        body: &Value,
+        timeout: u64,
+    ) -> (u16, Option<Value>) {
+        let down = |why: String| {
+            (
+                0,
+                Some(json!({ "error": format!("could not reach {} ({why})", self.base) })),
+            )
+        };
+        let data = match serde_json::to_vec(body) {
+            Ok(d) => d,
+            Err(e) => return down(e.to_string()),
+        };
+        let sent = self
+            .http
+            .post(format!("{}{path}", self.base))
+            .timeout(Duration::from_secs(timeout))
+            .bearer_auth(key)
+            .header(reqwest::header::CONTENT_TYPE, "application/json")
+            .body(data)
+            .send()
+            .await;
+        let resp = match sent {
+            Ok(r) => r,
+            Err(e) => return down(e.to_string()),
+        };
+        let status = resp.status();
+        let reason = status.canonical_reason().unwrap_or("error").to_owned();
+        let bytes = match read_limited(resp, 16 << 20).await {
+            Ok(b) => b,
+            // A cut-off success is no answer; an error status is still the site's answer.
+            Err(e) if !status.is_client_error() && !status.is_server_error() => {
+                return down(e.to_string());
+            }
+            Err(_) => Vec::new(),
+        };
+        let code = status.as_u16();
+        if bytes.is_empty() {
+            return match code {
+                300.. => (code, Some(json!({ "error": reason }))),
+                _ => (code, None),
+            };
+        }
+        match serde_json::from_slice(&bytes) {
+            Ok(v) => (code, Some(v)),
+            Err(_) if code >= 300 => (code, Some(json!({ "error": reason }))),
+            // A 2xx that is not JSON (a captive portal, a proxy page) is not an answer to act on.
+            Err(_) => down("its answer could not be read".into()),
+        }
+    }
+
     /// POST a community torrent.
     pub async fn submit(&self, key: &str, body: &Value) -> Result<(u16, Value)> {
         self.post_json(key, "/api/community-torrents", body, 120)

@@ -267,10 +267,10 @@ impl Spill {
             Ok(Recheck::Incomplete)
         }
         .await;
-        if result.is_err() {
-            if let Some(i) = &id {
-                let _ = self.remove(i).await;
-            }
+        if result.is_err()
+            && let Some(i) = &id
+        {
+            let _ = self.remove(i).await;
         }
         result
     }

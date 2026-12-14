@@ -16,6 +16,18 @@ pub(super) fn assemble(
     trackers: &[String],
     plen: u64,
 ) -> Built {
+    let paths: Vec<Vec<String>> = sources.iter().map(|s| s.path.clone()).collect();
+    assemble_paths(name, &paths, hashed, trackers, plen)
+}
+
+/// `assemble` from path components alone: pf work hashes streams itself and has no `Source`s.
+pub(super) fn assemble_paths(
+    name: &str,
+    sources: &[Vec<String>],
+    hashed: &[FileHashed],
+    trackers: &[String],
+    plen: u64,
+) -> Built {
     let padded = sources.len() > 1;
     let (mut files, mut tree, mut layers, mut pieces, mut sums) = (
         Vec::new(),
@@ -28,7 +40,7 @@ pub(super) fn assemble(
     for (s, h) in sources.iter().zip(hashed) {
         pieces.extend_from_slice(&h.v1_pieces);
         if let Some(sum) = &h.sha256 {
-            sums.insert(s.path.join("/"), sum.clone());
+            sums.insert(s.join("/"), sum.clone());
         }
         let mut entry = BTreeMap::from([(b"length".to_vec(), Value::Int(h.size as i64))]);
         if let Some(root) = h.root {
@@ -37,8 +49,8 @@ pub(super) fn assemble(
                 layers.insert(root.to_vec(), Value::bytes(h.layer.clone()));
             }
         }
-        insert_tree(&mut tree, &s.path, Value::Dict(entry));
-        let path = Value::List(s.path.iter().map(|c| Value::str(c)).collect());
+        insert_tree(&mut tree, s, Value::Dict(entry));
+        let path = Value::List(s.iter().map(|c| Value::str(c)).collect());
         files.push(Value::dict([
             ("length", Value::Int(h.size as i64)),
             ("path", path),

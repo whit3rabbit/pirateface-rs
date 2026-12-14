@@ -80,13 +80,13 @@ pub async fn index(args: IndexArgs) -> anyhow::Result<ExitCode> {
     }
     let state = index::state(&config);
     let mirrored = state.magnet.as_deref().and_then(index::shards::infohash_of);
-    if let (Some((_, v1)), Some(m)) = (index::published(dl.site()).await, mirrored) {
-        if v1 != m {
-            rows.push((
-                "next",
-                "a newer build is available: run `pf index --sync`".into(),
-            ));
-        }
+    if let (Some((_, v1)), Some(m)) = (index::published(dl.site()).await, mirrored)
+        && v1 != m
+    {
+        rows.push((
+            "next",
+            "a newer build is available: run `pf index --sync`".into(),
+        ));
     }
     if let Some(t) = state.synced {
         rows.push(("mirrored", ago(t)));

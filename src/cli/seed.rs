@@ -36,8 +36,12 @@ pub struct Args {
     /// Add per-file swarms for the models you already seed (no download, no submit).
     #[arg(long)]
     update_per_file: bool,
-    /// Do not also seed each shared file (1 MiB or more) in its own swarm.
-    #[arg(long)]
+    /// Also seed each file another upload shares (1 MiB or more) in its own swarm (qBittorrent or
+    /// spill; default on).
+    #[arg(long, overrides_with = "no_per_file")]
+    per_file: bool,
+    /// Do not seed shared files in their own swarms.
+    #[arg(long, overrides_with = "per_file")]
     no_per_file: bool,
     /// With a repo: relist your v1 torrent of it as hybrid. Without: switch replaced torrents.
     #[arg(long)]
@@ -48,6 +52,12 @@ pub struct Args {
     /// Add your seeding tracker to torrents already seeding.
     #[arg(long)]
     update_trackers: bool,
+    /// Disk space to pledge: a size like 200G or 1.5T (binary units), or a whole number of bytes
+    /// (activates Smart Seeding, the same as `pf smart-seed --budget SIZE`).
+    #[arg(long, value_name = "SIZE", value_parser = pirateface::util::size::parse_budget)]
+    budget: Option<u64>,
+    #[command(flatten)]
+    smart: super::fleet::Opts,
     /// Skip every prompt; only on the user's explicit OK.
     #[arg(short, long)]
     yes: bool,
@@ -131,7 +141,20 @@ async fn dispatch(args: Args, seeder: &Seeder<'_>) -> anyhow::Result<()> {
     Ok(())
 }
 
-pub async fn run(args: Args) -> anyhow::Result<ExitCode> {
+pub async fn run(mut args: Args) -> anyhow::Result<ExitCode> {
+    // Same routing as the Python client: --budget turns `pf seed` into `pf smart-seed`.
+    if let Some(budget) = args.budget {
+        if args.repo_id.is_some() || args.folder.is_some() {
+            anyhow::bail!("--budget activates Smart Seeding; do not pass a model repo or folder");
+        }
+        let opts = std::mem::take(&mut args.smart);
+        return super::fleet::run(super::fleet::Args { budget, opts }).await;
+    }
+    if args.smart.any() {
+        anyhow::bail!(
+            "--dir, --max-down and --max-up require --budget: pf seed --budget SIZE activates Smart Seeding"
+        );
+    }
     let ask = for_flags(args.yes);
     let dl = Downloader::new(Config::from_env()?)?;
     let mut seeder = Seeder::new(&dl, ask.as_ref());

@@ -2,8 +2,8 @@
 name = "pirateface-rs"
 version = "0.2.0"
 edition = "2024"
-rust-version = "1.85"
-description = "Download Hugging Face models over BitTorrent from Pirate Face seeders, with Hugging Face fallback"
+rust-version = "1.100"
+description = "Unofficial Rust port of the Pirate Face CLI: download Hugging Face models over BitTorrent from Pirate Face seeders, with Hugging Face fallback"
 license = "MIT"
 readme = "README.md"
 repository = "https://github.com/whit3rabbit/pirateface-rs"
@@ -57,6 +57,13 @@ tokio-util = "0.7"
 futures-util = "0.3"
 tracing = "0.1"
 url = "2.5"
+# pf keep: BEP 44 signatures and the HKDF key derivation.
+ed25519-dalek = "3.0"
+hmac = "0.13"
+# pf origin --index: the offline gzip JSONL trust index.
+flate2 = "1.1"
+# pf work: one worker per state folder (exclusive lock file).
+fs4 = { version = "1.1", default-features = false, features = ["sync"] }
 
 librqbit = { version = "9.1", default-features = false, features = ["rust-tls", "disable-upload"], optional = true }
 clap = { version = "4.6", features = ["derive", "env", "wrap_help"], optional = true }
