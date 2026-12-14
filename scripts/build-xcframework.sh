@@ -16,6 +16,7 @@ work=target/xcframework
 rm -rf "$work" "$pkg/PiratefaceFFI.xcframework"
 mkdir -p "$work/headers"
 
+# macOS ships bash 3.2, where expanding an empty array under `set -u` is an error.
 flag=()
 [ "$profile" = release ] && flag=(--release)
 libs=()
@@ -25,7 +26,7 @@ for a in $archs; do
     x86_64) t=x86_64-apple-darwin ;;
     *) echo "unknown arch $a" >&2; exit 2 ;;
   esac
-  MACOSX_DEPLOYMENT_TARGET=12.0 cargo build -p pirateface-uniffi --lib "${flag[@]}" --target "$t"
+  MACOSX_DEPLOYMENT_TARGET=12.0 cargo build -p pirateface-uniffi --lib ${flag[@]+"${flag[@]}"} --target "$t"
   libs+=("target/$t/$profile/libpirateface_ffi.a")
 done
 lipo -create "${libs[@]}" -output "$work/libpirateface_ffi.a"

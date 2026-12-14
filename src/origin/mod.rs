@@ -15,9 +15,9 @@ pub use json::Json;
 pub use labels::origin_label;
 pub use lookup::{load_index, lookup_live};
 
+// Only `dedupe`, which is Unix-only, uses these from outside `origin`.
 #[cfg(unix)]
-pub(crate) use pyfmt::os_error2;
-pub(crate) use pyfmt::{os_error, python_path};
+pub(crate) use pyfmt::{os_error, os_error2, python_path};
 
 /// One file's report line.
 #[derive(Debug, Clone, PartialEq)]
