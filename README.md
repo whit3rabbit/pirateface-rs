@@ -12,83 +12,179 @@ find them.
 The CLI follows the Python client's commands, flags, messages and exit codes (`pf download` behaves
 like `hf download`). Known differences are listed under [Differences from the Python client](#differences-from-the-python-client).
 
+**Contents:** [Install](#install) · [Quick start](#quick-start) · [Common tasks](#common-tasks) ·
+[More commands](#more-commands) · [Library](#library) · [Other languages](#other-languages) ·
+[Security](#security) · [Development](#development) ·
+[Differences from the Python client](#differences-from-the-python-client)
+
 ## Install
 
-Every method installs two names for the same program, `pf` and `pirateface`.
-
-**Cargo** (any platform with Rust 1.100 or newer):
-
 ```bash
+# macOS or Linux: prebuilt binary into ~/.local/bin, no sudo
+curl -fsSL https://raw.githubusercontent.com/whit3rabbit/pirateface-rs/master/install.sh | sh
+
+# Homebrew (macOS, Linux)
+brew install whit3rabbit/tap/pirateface
+
+# From source, any platform (Rust 1.100 or newer)
 cargo install pirateface-rs
 ```
 
-**Homebrew** (macOS, Linux):
-
-```bash
-brew install whit3rabbit/tap/pirateface
-```
-
-**Linux or macOS, prebuilt binary** (installs to `~/.local/bin`, no sudo):
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/whit3rabbit/pirateface-rs/master/install.sh | sh
-```
-
-**Windows** (PowerShell; installs to `%LOCALAPPDATA%\Programs\pirateface` and adds it to your PATH):
+Windows (PowerShell, adds itself to your `PATH`):
 
 ```powershell
 irm https://raw.githubusercontent.com/whit3rabbit/pirateface-rs/master/install.ps1 | iex
 ```
 
-**Debian, Ubuntu**: download `pirateface_<version>_amd64.deb` (or `_arm64.deb`) from the
-[latest release](https://github.com/whit3rabbit/pirateface-rs/releases/latest), then:
+Debian or Ubuntu: get `pirateface_<version>_amd64.deb` (or `_arm64.deb`) from the
+[latest release](https://github.com/whit3rabbit/pirateface-rs/releases/latest), then run
+`sudo apt install ./pirateface_*.deb`.
 
-```bash
-sudo apt install ./pirateface_*.deb
-```
+Every method installs the same program under two names, `pf` and `pirateface`. The install scripts
+check the download against the release's `SHA256SUMS` and install nothing on a mismatch.
 
-Both install scripts check the download against the release's `SHA256SUMS` and install nothing on a
-mismatch. `PF_INSTALL_VERSION=X.Y.Z` picks a release other than the latest; `PF_INSTALL_DIR` picks
-the folder. Release binaries are built for macOS (Apple silicon, Intel), Linux (x86_64, arm64; static,
-any distribution) and Windows (x64), and each release carries build provenance
+<details>
+<summary>Script options, platforms and provenance</summary>
+
+`PF_INSTALL_VERSION=X.Y.Z` picks a release other than the latest; `PF_INSTALL_DIR` picks the folder.
+Release binaries are built for macOS (Apple silicon, Intel), Linux (x86_64, arm64; static, any
+distribution) and Windows (x64), and each release carries build provenance
 (`gh attestation verify <file> -R whit3rabbit/pirateface-rs`).
 
-## CLI
+</details>
+
+## Quick start
 
 ```bash
-pf download org/model                        # into the Hugging Face cache (--local-dir DIR for a folder)
-pf download magnet|infohash                  # raw v1 target: the magnet's own trackers and web seeds (bare 40-hex: DHT only)
-pf download org/model --file config.json     # one file only, repeatable (--no-upload, --no-dht, --max-download-rate 20)
-pf seed org/model [FOLDER]                   # seed a model, submitting it after seeding if Pirate Face doesn't list it
-pf seed magnet|infohash FOLDER               # raw target; FOLDER required, no submit (qBittorrent or spill)
-pf seed --hf-cache                           # every complete model in the Hugging Face cache, asking per model
-pf seed --from-cache                         # seed already-listed torrents from cached files (qBittorrent or spill)
-pf seed --comfyui DIR                        # also hash ComfyUI weight files, matched by content hash (implies --from-cache)
-pf seed --upgrade [repo]                     # relist v1 torrents as hybrid v1+v2 (per-file swarms); or switch to replacements
-pf seed --update-trackers                    # add your seeding tracker to torrents already seeding
-pf seed --per-file                           # one swarm per shared file (1 MiB+), on by default (--no-per-file to turn off)
-pf seed --update-per-file                    # per-file swarms for models you already seed
-pf seed --budget 200G                        # download and seed the most-needed model files, in a dedicated folder
-                                             # (pf smart-seed --budget 200G is the same command)
-pf submit --repo org/model FOLDER            # package and submit a folder (--dry-run to preview; still writes the output folder)
-pf submit --direct --repo org/model FOLDER   # your own model, not on Hugging Face (--license ID, --web-seed URL)
-pf work                                      # build torrents for queued model requests, streamed from Hugging Face (--once: one job)
-pf work --hashing-threads 3                  # stream and hash up to three files of the same model at once
-pf restore PATH...                           # upload .torrent files to fix a listing whose magnet stalls (prompts first; -y skips it)
-pf index [--sync|--add]                      # the cached magnet index; --add puts its magnets in qBittorrent or spill
-pf find-model FILE                           # which listed models hold this file (sha256)
-pf keep publish|resolve                      # a model's magnet on the DHT, found by its repo id
-pf origin <path...>                          # where local files came from (--index for a trust-index.jsonl.gz offline)
-pf dedupe                                    # duplicate Hugging Face cache blobs (--apply to hardlink, default dry run)
+pf download Qwen/Qwen3-0.6B   # into the Hugging Face cache; prints the folder
+pf seed Qwen/Qwen3-0.6B       # share it back through Transmission, qBittorrent or spill
 ```
 
-`pf <command> --help` lists every flag.
+Any Hugging Face repo id works. Browse [pirateface.co](https://pirateface.co) for models the swarm
+already carries. Anything else comes straight from Hugging Face, and pf asks the site to list it.
 
-Seeding is done by your own torrent client: Transmission (RPC on), qBittorrent (Web UI on) or spill.
-Per-file swarms, `--from-cache` and `--upgrade` need BitTorrent v2, so qBittorrent or spill.
-Local files are only read and linked into the seed folder, never changed.
+## Common tasks
 
-`pf download` prints only result paths on stdout. Progress and notes go to stderr.
+### Download a model
+
+```bash
+# One quantization from a GGUF repo, into a plain folder. Prints the file's path.
+pf download unsloth/Qwen3-0.6B-GGUF --file Qwen3-0.6B-Q4_K_M.gguf --local-dir ./models
+
+# A few files only (--file is repeatable)
+pf download Qwen/Qwen3-0.6B --file config.json --file tokenizer.json
+
+# On a metered or shared link: cap the download, share nothing back, skip the DHT
+pf download Qwen/Qwen3-0.6B --max-download-rate 20 --no-upload --no-dht
+
+# A magnet someone shared: no site lookup. Lands in ./models/<torrent name>
+pf download 'magnet:?xt=urn:btih:<infohash>&dn=...' --local-dir ./models
+```
+
+Only result paths go to stdout, so scripts can capture them:
+
+```bash
+MODEL=$(pf download -q unsloth/Qwen3-0.6B-GGUF --file Qwen3-0.6B-Q4_K_M.gguf)
+llama-cli -m "$MODEL" -p "Hello"
+```
+
+Gated repos (Llama, Gemma and others) need accepted terms on Hugging Face and a token: `HF_TOKEN`,
+`HUGGING_FACE_HUB_TOKEN` or the file `hf auth login` writes. The swarm is never a way around a licence.
+
+### Use the files from other tools
+
+transformers, diffusers, vLLM and the `hf` CLI read the same cache, so they skip the download:
+
+```bash
+pf download Qwen/Qwen3-0.6B
+HF_HUB_OFFLINE=1 vllm serve Qwen/Qwen3-0.6B
+```
+
+Set `HF_HUB_CACHE` for both tools to use a cache somewhere else. Unlike the Python client, pf does not
+hook into `huggingface_hub`, so `hf download` and `from_pretrained` won't use the swarm on their own.
+
+### Seed what you have
+
+You need Transmission (RPC on), qBittorrent (Web UI on) or [spill](https://spill.rs) running. pf only
+reads your files and links them into `~/pirateface-seeds`. Submitting an unlisted model needs a Pirate
+Face account key (`PIRATEFACE_KEY`, or pf asks once and saves it).
+
+```bash
+# A model kept in its own folder
+pf seed Qwen/Qwen3-0.6B ~/models/Qwen3-0.6B
+
+# Every complete model in your Hugging Face cache, asking per model
+pf seed --hf-cache
+
+# Listed models your Hugging Face cache, Ollama store or ComfyUI folder already holds (qBittorrent or spill)
+pf seed --from-cache --comfyui ~/ComfyUI/models
+
+# Pledge disk and let pf fetch and seed what the network needs most. Runs until Ctrl-C.
+pf seed --budget 200G --max-up 10
+
+# A client on another machine
+QBT_URL=http://nas.local:8080 pf seed --hf-cache
+```
+
+No spare disk? `pf work --once` builds a torrent for a model someone requested, streamed from Hugging
+Face through memory, and submits it under your key.
+
+### Sync the magnet index for when the site is down
+
+pf keeps a copy of the site's magnet index in `~/.cache/pirateface/index/`. When Pirate Face is
+unreachable, listed models still download from it.
+
+```bash
+pf index          # what the copy holds, and whether the site has a newer build
+pf index --sync   # mirror the newest build now (cron it weekly to stay fresh)
+pf index --add    # add every magnet to qBittorrent or spill (asks first: needs a lot of disk)
+```
+
+### Identify files you already have
+
+```bash
+pf find-model ~/Downloads/model-00001-of-00002.safetensors    # which listed models hold this file
+pf origin ~/.cache/huggingface/hub/models--Qwen--Qwen3-0.6B   # Hugging Face, ModelScope, Ollama or a lab
+pf origin --index trust-index.jsonl.gz ./models               # the same, offline
+```
+
+### Keep a model findable after it leaves Hugging Face
+
+`pf keep` stores a pointer from a repo id to a torrent on the BitTorrent DHT (BEP 44). If a model is
+pulled from Hugging Face, anyone holding a copy can publish its magnet, and anyone with the repo id can
+find it.
+
+```bash
+pf download Qwen/Qwen3-0.6B --save-torrent qwen.torrent
+pf keep publish qwen.torrent --repo Qwen/Qwen3-0.6B    # refreshes every 30 min until Ctrl-C (--once to exit)
+pf keep resolve Qwen/Qwen3-0.6B                        # the magnets the pointer holds (--files for hashes)
+pf seed '<magnet from resolve>' ./models               # keep seeding, or the pointer leads nowhere
+```
+
+Anyone can write a pointer, so it helps you find a torrent but proves nothing about where it came
+from. Your download is still checked against the infohash it names.
+
+### Reclaim disk space
+
+```bash
+pf dedupe           # Unix only: report cache blobs duplicated in the shared store (dry run)
+pf dedupe --apply   # hardlink them onto the shared copy
+```
+
+## More commands
+
+```bash
+pf seed magnet|infohash FOLDER               # raw target; FOLDER required, no submit (qBittorrent or spill)
+pf seed --upgrade [repo]                     # relist v1 torrents as hybrid v1+v2 (per-file swarms); or switch to replacements
+pf seed --update-trackers                    # add your seeding tracker to torrents already seeding
+pf seed --update-per-file                    # per-file swarms for models you already seed (--no-per-file to turn off)
+pf submit --repo org/model FOLDER            # package and submit a folder (--dry-run to preview; still writes the output folder)
+pf submit --direct --repo org/model FOLDER   # your own model, not on Hugging Face (--license ID, --web-seed URL)
+pf restore PATH...                           # upload .torrent files to fix a listing whose magnet stalls (prompts first; -y skips it)
+```
+
+`pf <command> --help` lists every flag. Per-file swarms, `--from-cache` and `--upgrade` need
+BitTorrent v2, so qBittorrent or spill.
 
 ### How a file is fetched
 
@@ -96,19 +192,120 @@ Local files are only read and linked into the seed folder, never changed.
 2. Pirate Face web seed (BEP 19 over HTTP).
 3. Hugging Face.
 
-`--hf-first` (or `PF_HF_FIRST=1`) puts Hugging Face first. Bytes from any source are hashed and must
-match Hugging Face's etag: sha256 for LFS files, git blob sha1 otherwise. A mismatch is discarded and
-the next source is tried.
+`--hf-first` (or `PF_HF_FIRST=1`) puts Hugging Face first. Every byte is hashed and must match Hugging
+Face's etag (sha256 for LFS files, git blob sha1 otherwise). A mismatch is discarded and the next
+source is tried.
 
-Fallbacks:
+If Hugging Face is down, the site's listing stands in. If both are down, the cached magnet index does,
+and the torrent's piece hashes are the only check (the CLI says so).
 
-- Hugging Face down: the site's listing stands in.
-- Both down: the cached magnet index (`pf index --sync`) stands in. The torrent's piece hashes are then
-  the only check, and the CLI says so.
-- Repos that only Pirate Face has (`hf: false`) are planned from the listing.
-- Gated repos still need accepted terms on Hugging Face. The swarm is never a way around a licence.
+### Environment
 
-### Differences from the Python client
+| Variable | Use |
+| --- | --- |
+| `HF_TOKEN` | Gated Hugging Face repos (sent only to the Hugging Face host) |
+| `HF_HUB_CACHE` | Where models go (default `~/.cache/huggingface/hub`) |
+| `PIRATEFACE_KEY` | Account key for submitting (else the saved key file, else a prompt) |
+| `QBT_URL`, `TR_HOST`, `SPILL_SOCKET` | Which torrent client to seed with |
+| `PF_NO_UPLOAD`, `PF_MAX_UPLOAD_RATE` | Share nothing, or cap uploads (MB/s) |
+
+[docs/ENV.md](docs/ENV.md) lists every variable, with defaults and how each compares to the Python client.
+
+## Library
+
+```toml
+[dependencies]
+pirateface-rs = { version = "0.2", default-features = false, features = ["torrent"] }
+```
+
+The package is `pirateface-rs`; in code the library is `pirateface`.
+
+```rust,no_run
+use pirateface::download::{Downloader, Request};
+
+# async fn run() -> pirateface::Result<()> {
+let dl = Downloader::new(pirateface::Config::from_env()?)?;
+let path = dl.get("Qwen/Qwen3-0.6B", None, "config.json").await?;
+let out = dl
+    .download(&Request {
+        repo: "Qwen/Qwen3-0.6B".into(),
+        files: vec!["model.safetensors".into()],
+        ..Request::default()
+    })
+    .await?;
+# Ok(()) }
+```
+
+`Downloader::with_events` reports plan, per-file progress, fallbacks and notes.
+`Downloader::with_cancel` takes a `CancellationToken`.
+
+| Feature | Default | What it adds |
+| --- | --- | --- |
+| `torrent` | yes | In-process BitTorrent (librqbit). Without it: site lookups, web seed, Hugging Face, verification |
+| `cli` | yes | The `pf` / `pirateface` binaries |
+| `blocking` | no | `pirateface::blocking::Client`, a sync facade over a private tokio runtime |
+
+Synchronous callers such as turbospark use `blocking`. Don't call it from inside an async runtime;
+use `Downloader` there.
+
+```rust,ignore
+// features = ["blocking", "torrent"]
+let pf = pirateface::blocking::Client::from_env()?;
+let out = pf.download(&pirateface::download::Request {
+    repo: "Qwen/Qwen3-0.6B".into(),
+    ..Default::default()
+})?;
+// out.root is the snapshot folder in the HF cache.
+```
+
+MSRV: Rust 1.100, whatever features are enabled (`rust-version` applies to the whole crate).
+
+## Other languages
+
+[`bindings/`](bindings/README.md) has the download side of the library (plan, download, get, lookup,
+cancel). Each binding runs its own tokio runtime, so the host needs none.
+
+| Language | Built with | Package |
+| --- | --- | --- |
+| Swift (macOS) | UniFFI, XCFramework | `bindings/swift` (SwiftPM) |
+| Python | UniFFI, maturin | `pirateface-rs`, imported as `pirateface_rs` |
+| Kotlin | UniFFI | generated sources only |
+| Node / TypeScript | napi-rs | `pirateface-rs` (npm) |
+| C (and Go, C#, Zig, ...) | cbindgen | `bindings/c/include/pirateface.h` + static or dynamic lib |
+
+Seeding, submitting and restoring stay CLI-only, behind its confirmation prompts. There is no
+WebAssembly build.
+
+## Security
+
+- The library forbids `unsafe` code; FFI code lives only in the binding crates. No shelling out.
+- Site requests never follow redirects. A non-https `PF_API` gets a warning. The HF token goes only to
+  the configured HF host and is dropped on cross-host redirects.
+- Torrent paths are refused before any piece is requested: `..`, absolute paths, backslashes, Windows
+  reserved names, case collisions, symlinks.
+- Inputs are bounded: .torrent files up to 4 MB, bencode depth and size limits, capped JSON bodies.
+  Web seeds are limited to pirateface.co or the `PF_API` host.
+- Magnet-index shards are untrusted. Each magnet is rebuilt from its validated parts, and a shard's
+  own trackers are never used. An unreadable removals list makes the index answer nothing.
+- Writes go to a temp file in the destination folder, then fsync and rename.
+
+To report a vulnerability, see [SECURITY.md](SECURITY.md).
+
+## Development
+
+```bash
+cargo fmt --all --check && cargo clippy --all-targets --all-features && cargo test --all-features
+```
+
+Tests run offline against fixtures and local mock servers. [AGENTS.md](AGENTS.md) has the full check
+list, the layout and the rules for changes. Releases follow [docs/RELEASE.md](docs/RELEASE.md), and
+[CHANGELOG.md](CHANGELOG.md) lists what each version changed.
+
+## License
+
+MIT, as upstream. See [LICENSE](LICENSE).
+
+## Differences from the Python client
 
 Parity target: upstream `pirateface_cli` at commit `9c5c4e1` (0.3.2, 2026-12-15).
 
@@ -150,161 +347,4 @@ Parity target: upstream `pirateface_cli` at commit `9c5c4e1` (0.3.2, 2026-12-15)
 - `pf origin --index` skips lines over 4 MiB.
 - Error text that comes from a library (JSON parsing, connection failures) is worded differently.
 - Python's `huggingface_hub` hook, which reroutes `hf download` through the swarm, has no equivalent:
-  Rust callers use the library API below.
-
-### Environment
-
-| Variable | Meaning |
-| --- | --- |
-| `PF_API` | Site base URL (default `https://pirateface.co`) |
-| `PF_API_BASE` | Trust lookup base for `pf origin` (default `PF_API`) |
-| `PF_CACHE` | pf's own cache: swarm data, .torrent files, index |
-| `HF_HUB_CACHE`, `HF_HOME` | Hugging Face cache location |
-| `HF_ENDPOINT`, `HF_TOKEN` | Hugging Face endpoint and token (sent only to that host) |
-| `PF_HF_FIRST` | Hugging Face before the swarm |
-| `PF_DISABLE` | Skip Pirate Face entirely |
-| `PF_NO_SWARM` | No in-process BitTorrent; web seed and Hugging Face only |
-| `PF_NO_UPLOAD`, `PF_MAX_UPLOAD_RATE` | Share nothing; upload cap (MB/s) |
-| `PF_NO_DHT` | No DHT: trackers and web seeds only |
-| `PF_LISTEN`, `PF_NO_INCOMING` | Listen address (`0.0.0.0:0,[::]:0` form); loopback only |
-| `PF_METADATA_TIMEOUT`, `PF_STALL_TIMEOUT`, `PF_ONLY_STALL_TIMEOUT` | Seconds |
-| `PF_NO_RESCUE` | Do not ask the site to add an unlisted repo |
-| `PIRATEFACE_KEY` | Account key (`pfct_...`); else the saved key file, else a hidden prompt |
-| `PIRATEFACE_SEEDS` | Seed folder for `pf seed` |
-| `QBT_URL`, `QBT_USER`, `QBT_PASS` | qBittorrent Web UI |
-| `TR_HOST`, `TR_AUTH` | Transmission RPC (`user:pass`) |
-| `SPILL_SOCKET` | spill daemon socket |
-| `OLLAMA_MODELS` | Ollama model store for `pf seed --from-cache` (default `~/.ollama/models`; on Linux the system store is tried first) |
-| `PF_HASHING_THREADS` | Files hashed at once while building a torrent (1 to 256) |
-| `PF_NO_BLOCK_PROOFS` | Submit without block proofs |
-| `PF_DEBUG`, `PF_LOG` | Logging (`PF_LOG` takes a tracing filter) |
-| `PF_QUIET` | No progress output |
-
-Every variable, with defaults and how each compares to the Python client: [docs/ENV.md](docs/ENV.md).
-
-## Library
-
-```toml
-[dependencies]
-pirateface-rs = { version = "0.2", default-features = false, features = ["torrent"] }
-```
-
-The package is `pirateface-rs`; in code the library is `pirateface`.
-
-```rust,no_run
-use pirateface::download::{Downloader, Request};
-
-# async fn run() -> pirateface::Result<()> {
-let dl = Downloader::new(pirateface::Config::from_env()?)?;
-let path = dl.get("Qwen/Qwen3-0.6B", None, "config.json").await?;
-let out = dl
-    .download(&Request {
-        repo: "Qwen/Qwen3-0.6B".into(),
-        files: vec!["model.safetensors".into()],
-        ..Request::default()
-    })
-    .await?;
-# Ok(()) }
-```
-
-`Downloader::with_events` reports plan, per-file progress, fallbacks and notes.
-`Downloader::with_cancel` takes a `CancellationToken`.
-
-### Features
-
-| Feature | Default | What it adds |
-| --- | --- | --- |
-| `torrent` | yes | In-process BitTorrent (librqbit). Without it: site lookups, web seed, Hugging Face, verification |
-| `cli` | yes | The `pf` / `pirateface` binaries |
-| `blocking` | no | `pirateface::blocking::Client`, a sync facade over a private tokio runtime |
-
-## Using it from turbospark
-
-turbospark uses synchronous `reqwest::blocking`, so the `blocking` facade is the natural fit:
-
-```toml
-pirateface-rs = { version = "0.2", default-features = false, features = ["blocking", "torrent"] }
-```
-
-```rust,ignore
-let pf = pirateface::blocking::Client::from_env()?;
-let out = pf.download(&pirateface::download::Request {
-    repo: "Qwen/Qwen3-0.6B".into(),
-    ..Default::default()
-})?;
-// out.root is the snapshot folder in the HF cache: hand it to `pull-local`, or open the files
-// as a local range source instead of HTTP.
-```
-
-MSRV: Rust 1.100, whatever features are enabled (`rust-version` applies to the whole crate). If
-turbospark's MSRV is older, either depend on `pirateface` only from turbospark's CLI crate, or raise
-turbospark's MSRV to 1.100.
-
-Do not call the blocking client from inside an async runtime. Use `Downloader` there.
-
-## Other languages
-
-[`bindings/`](bindings/README.md) has the download side of the library (plan, download, get, lookup,
-cancel) for other languages. Each binding runs its own tokio runtime, so the host needs none.
-
-| Language | Built with | Package |
-| --- | --- | --- |
-| Swift (macOS) | UniFFI, XCFramework | `bindings/swift` (SwiftPM) |
-| Python | UniFFI, maturin | `pirateface-rs`, imported as `pirateface_rs` |
-| Kotlin | UniFFI | generated sources only |
-| Node / TypeScript | napi-rs | `pirateface-rs` (npm) |
-| C (and Go, C#, Zig, ...) | cbindgen | `bindings/c/include/pirateface.h` + static or dynamic lib |
-
-Seeding, submitting and restoring are not exposed: they send data to the site and stay behind the CLI's
-confirmation prompts. There is no WebAssembly build: the library needs a filesystem, threads and
-sockets, and browsers cannot follow Hugging Face's download redirects across origins.
-
-## Security
-
-- The library forbids `unsafe` code; FFI code lives only in the binding crates. No shelling out.
-- Site requests never follow redirects. A non-https `PF_API` gets a warning. The HF token goes only to
-  the configured HF host and is dropped on cross-host redirects.
-- Torrent paths are refused before any piece is requested: `..`, absolute paths, backslashes, Windows
-  reserved names, case collisions, symlinks.
-- Inputs are bounded: .torrent files up to 4 MB, bencode depth and size limits, capped JSON bodies.
-  Web seeds are limited to pirateface.co or the `PF_API` host.
-- Magnet-index shards are untrusted. Each magnet is rebuilt from its validated parts, and a shard's
-  own trackers are never used. An unreadable removals list makes the index answer nothing.
-- Writes go to a temp file in the destination folder, then fsync and rename.
-
-## Development
-
-```bash
-cargo fmt --all --check && cargo clippy --all-targets --all-features && cargo test --all-features
-cargo check --no-default-features && cargo check --no-default-features --features blocking
-scripts/check-lines.sh && cargo deny check
-cargo test --workspace   # also the shared binding layer and the C ABI
-```
-
-No source file may reach 400 lines (CI enforces this). Tests run offline against fixtures and local mock
-servers. [AGENTS.md](AGENTS.md) has the layout, the rules for changes and the security invariants; it is
-written for coding agents and works as a contributor guide too.
-
-### Releasing
-
-Pushing a tag `vX.Y.Z` that equals the version in `Cargo.toml` runs `.github/workflows/release.yml`:
-format, clippy, line limit and tests (a subset of CI), release binaries and `.deb` packages for every
-platform, `cargo publish`, a GitHub release with `SHA256SUMS`, and the Homebrew formula in
-`whit3rabbit/homebrew-tap`. It needs a crates.io API token stored as the `CARGO_REGISTRY_TOKEN` secret
-of the `crates-io` environment (or as a repository secret), and `HOMEBREW_TAP_TOKEN` (write access to
-the tap) for the formula; without it the tap step is skipped.
-
-A published version cannot be replaced, so follow [docs/RELEASE.md](docs/RELEASE.md) before tagging.
-
-```bash
-git tag vX.Y.Z && git push origin vX.Y.Z
-```
-
-## Changelog and security
-
-[CHANGELOG.md](CHANGELOG.md) lists what each version changed. To report a vulnerability, see
-[SECURITY.md](SECURITY.md).
-
-## License
-
-MIT, as upstream.
+  Rust callers use the [library API](#library).
