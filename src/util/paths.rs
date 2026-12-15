@@ -93,6 +93,18 @@ pub fn repo_folder(repo: &str) -> String {
     repo.replace('/', "--")
 }
 
+/// The torrent root name of a repo@revision pack (Canonical Packing Standard v1.1, upstream #417):
+/// `<org>--<repo>@<commit_12>`, the commit's first 12 hex characters in lower case. Pinned commits and
+/// same-named repos of different orgs then never share a folder. A repo with no namespace keeps its bare
+/// name, still with the commit suffix. `revision` is a checked 40-hex commit id.
+pub fn packing_name(repo: &str, revision: &str) -> String {
+    let short: String = revision.to_ascii_lowercase().chars().take(12).collect();
+    match repo.rsplit_once('/') {
+        Some((org, name)) => format!("{org}--{name}@{short}"),
+        None => format!("{repo}@{short}"),
+    }
+}
+
 /// "models--author--model" -> "author/model": only the first `--` after the prefix is a separator.
 pub fn folder_repo(folder: &str) -> String {
     folder
@@ -151,5 +163,12 @@ mod tests {
     fn folders() {
         assert_eq!(repo_folder("org/model"), "org--model");
         assert_eq!(folder_repo("models--models--x--y"), "models/x--y");
+    }
+
+    #[test]
+    fn packing_names() {
+        let rev = "ABCdef0123456789abcdef0123456789abcdef01";
+        assert_eq!(packing_name("org/model", rev), "org--model@abcdef012345");
+        assert_eq!(packing_name("model", rev), "model@abcdef012345");
     }
 }

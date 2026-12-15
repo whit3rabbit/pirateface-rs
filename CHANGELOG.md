@@ -6,8 +6,20 @@ version the Pirate Face site accepts (`/api/cli`).
 
 ## [Unreleased]
 
+### Changed
+
+- Torrents of a repo at a commit are now named `<org>--<repo>@<commit_12>` (Canonical Packing Standard
+  v1.1, upstream 0.3.2): `pf work` always, and `pf seed`/`pf submit` when given a full commit and no
+  `--name`. Same-named repos of different orgs, and pinned commits of one repo, no longer share a
+  folder. Existing torrents and their infohashes are unchanged.
+
 ### Fixed
 
+- `pf work` leaves out the paths `pf submit` leaves out (dotfiles such as `.gitattributes`, keys,
+  partial downloads), so a rescue torrent no longer splits the swarm; a lease of only such files is
+  given back (upstream 0.3.1).
+- `pf smart-seed` no longer evicts a complete file of a model ranked at or above the one being fetched;
+  only partials and lower-priority files make room (upstream 0.3.1).
 - Security hardening across bencode/torrent parsing, download verification, `--local-dir`
   metadata isolation, gated/private Hugging Face repo checks, per-file/proof/quant validation,
   `pf work`/`pf smart-seed`/`pf origin`/`pf dedupe`/`pf keep`/DHT bounds, CLI terminal output

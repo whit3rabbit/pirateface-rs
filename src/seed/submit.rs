@@ -9,8 +9,8 @@ use crate::config::{Env, env_text, process_env};
 use crate::error::{Error, Result};
 use crate::torrent::hybrid::{self, Built};
 use crate::util::atomic::write_bytes;
-use crate::util::paths::{repo_folder, unsafe_here};
-use crate::util::patterns::is_repo;
+use crate::util::paths::{packing_name, repo_folder, unsafe_here};
+use crate::util::patterns::{commit_id, is_repo};
 
 pub const MAX_HASHING_THREADS: usize = 256;
 
@@ -120,10 +120,15 @@ impl Seeder<'_> {
                 )));
             }
         }
-        let name = a
-            .name
-            .clone()
-            .unwrap_or_else(|| a.repo.split('/').nth(1).unwrap_or(&a.repo).to_owned());
+        // A repo@revision pack is named <org>--<repo>@<commit_12> (Packing Standard v1.1, upstream
+        // #417); a pack with no commit keeps the bare repo name.
+        let name =
+            a.name
+                .clone()
+                .unwrap_or_else(|| match a.revision.as_deref().and_then(commit_id) {
+                    Some(rev) => packing_name(&a.repo, &rev),
+                    None => a.repo.split('/').nth(1).unwrap_or(&a.repo).to_owned(),
+                });
         if name.contains('/') || unsafe_here(&name).is_some() {
             return Err(Error::Refused(
                 "the torrent name cannot leave its folder".into(),

@@ -3,26 +3,14 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::LazyLock;
 
 use percent_encoding::utf8_percent_encode;
-use regex::Regex;
 
 use crate::bencode::{Limits, Value, decode, encode, info_span};
 use crate::error::{Error, Result};
 use crate::torrent::TorrentMeta;
 use crate::util::paths::{repo_folder, unsafe_path};
-
-/// Hidden paths (.git, .cache, .env), keys and partial downloads stay out of the torrent. Wider than the
-/// Python client's list: SSH keys of every type, PKCS#12 bundles, and credential and token files (exact
-/// names, so tokenizer.json stays) would otherwise land in a public torrent.
-static SKIP: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(concat!(
-        r"(^|/)(\.|__pycache__/|id_(rsa|dsa|ecdsa|ed25519)|(credentials\.json|token)$)",
-        r"|\.(pem|key|p12|pfx|incomplete|lock|part)$"
-    ))
-    .expect("static regex")
-});
+use crate::util::skip::{is_skipped_dir, is_skipped_path};
 
 const HF_HUB: [&str; 3] = ["models--", "datasets--", "spaces--"];
 
@@ -171,7 +159,7 @@ pub fn stage(src: &Path, dest: &Path) -> Result<(Vec<String>, Vec<String>)> {
             };
             if p.is_dir() {
                 if linked && !resolved.as_deref().is_some_and(|t| allowed_link(t, &root)) {
-                    if SKIP.is_match(&format!("{rel}/")) {
+                    if is_skipped_dir(&rel) {
                         continue; // a skipped tree: left out, not refused
                     }
                     return Err(link_err(format!(
@@ -182,7 +170,7 @@ pub fn stage(src: &Path, dest: &Path) -> Result<(Vec<String>, Vec<String>)> {
                 stack.push((p, rel));
                 continue;
             }
-            if SKIP.is_match(&rel) {
+            if is_skipped_path(&rel) {
                 skipped.push(rel);
                 continue;
             }

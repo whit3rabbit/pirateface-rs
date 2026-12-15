@@ -12,7 +12,7 @@ through the `blocking` feature, so public API changes have a downstream caller.
 The Python client is the reference for behavior: messages, exit codes, site API calls, refusal
 rules. When porting or fixing a command, read the matching Python module first and keep the same
 behavior unless there is a stated reason not to. README "Differences from the Python client" lists
-the deliberate differences (parity target: upstream `3470e25`). Don't "fix" them back to Python, and
+the deliberate differences (parity target: upstream `9c5c4e1`). Don't "fix" them back to Python, and
 add any new one there. Reasons the README leaves out:
 
 - `pf keep` has its own KRPC client (`src/dht/`, IPv4, read-only nodes) because librqbit has no BEP 44.

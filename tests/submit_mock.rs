@@ -214,3 +214,38 @@ async fn a_mismatch_needs_a_revision_and_yes_will_not_guess_it() {
     .unwrap_err();
     assert!(err.to_string().contains("rerun without -y"), "{err}");
 }
+
+/// With no --name, a repo@revision pack is named <org>--<repo>@<commit_12> (Packing Standard v1.1,
+/// upstream #417); with no commit it keeps the bare repo name.
+#[tokio::test]
+async fn an_unnamed_pack_follows_the_packing_standard() {
+    let (site, hf) = servers("0.1.0", json!({"license": "apache-2.0"}), false).await;
+    // The same answer for the pinned commit as for main.
+    let body = reqwest::get(format!("{}/api/models/org/model/revision/main", hf.uri()))
+        .await
+        .unwrap()
+        .bytes()
+        .await
+        .unwrap();
+    Mock::given(path(format!("/api/models/org/model/revision/{COMMIT}")))
+        .respond_with(ResponseTemplate::new(200).set_body_raw(body.to_vec(), "application/json"))
+        .mount(&hf)
+        .await;
+    let tmp = tempfile::tempdir().unwrap();
+    let dl = Downloader::new(common::config(&site.uri(), &hf.uri(), tmp.path())).unwrap();
+    for (revision, want) in [
+        (Some(COMMIT.to_uppercase()), "org--model@0123456789ab"),
+        (None, "model"),
+    ] {
+        let out = tmp.path().join(want);
+        let a = SubmitArgs {
+            name: None,
+            revision,
+            ..args(folder(tmp.path()), out.clone())
+        };
+        Seeder::new(&dl, &Yes).submit_new(a).await.unwrap();
+        let torrent = std::fs::read(out.join(format!("{want}.torrent"))).unwrap();
+        let meta = pirateface::torrent::TorrentMeta::parse(&torrent).unwrap();
+        assert_eq!(meta.name, want);
+    }
+}

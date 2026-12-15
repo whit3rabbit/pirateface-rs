@@ -200,7 +200,7 @@ pub async fn build(ctx: &Ctx, job: &Job, args: BuildArgs) -> WorkResult<Built> {
         .map(|f| f.path.split('/').map(str::to_owned).collect())
         .collect();
     let built = hybrid::assemble(
-        job.model_name(),
+        &job.torrent_name(),
         &paths,
         &hashed.hashed,
         &ctx.trackers,

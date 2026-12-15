@@ -161,11 +161,13 @@ fn least_priority_candidates_go_first() {
     let last = held(dir.path(), "h2", "a/last", "y", 30);
     let superseded = held(dir.path(), "h9", "a/old", "z", 30);
     let entries = vec![top.clone(), last.clone(), superseded.clone()];
+    // The new model ranks first: complete files rank-equal or above the one being fetched are never
+    // evicted (upstream #397), so only a higher-priority fetch can take held files down.
     let p = plan(
         vec![
+            model("a/new", "h3", vec![file("n", 50)]),
             model("a/top", "h1", vec![file("x", 30)]),
             model("a/last", "h2", vec![file("y", 30)]),
-            model("a/new", "h3", vec![file("n", 50)]),
         ],
         &["h1", "h2", "h9"],
     );

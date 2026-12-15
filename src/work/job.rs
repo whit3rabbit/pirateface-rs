@@ -4,6 +4,8 @@
 use serde_json::Value;
 
 use crate::origin::json::{Json, python_float_repr};
+use crate::util::paths::packing_name;
+use crate::util::skip::is_skipped_path;
 
 /// A leased job. `raw` is the site's object as sent: the lease checkpoint saves it unchanged.
 #[derive(Debug, Clone)]
@@ -232,6 +234,16 @@ impl Job {
         })
     }
 
+    /// The job without the paths every pf torrent leaves out (dotfiles, keys, partial downloads), and
+    /// how many it dropped. A rescue torrent then lists the same files `pf submit` would (upstream #413).
+    /// `raw` keeps every file: a resumed lease is filtered again.
+    pub fn without_skipped(mut self) -> (Job, usize) {
+        let before = self.files.len();
+        self.files.retain(|f| !is_skipped_path(&f.path));
+        let dropped = before - self.files.len();
+        (self, dropped)
+    }
+
     /// The job's files in torrent order (bytewise per path component).
     pub fn sorted_files(&self) -> Vec<JobFile> {
         let mut files = self.files.clone();
@@ -244,11 +256,10 @@ impl Job {
         files
     }
 
-    /// The torrent's name: the model half of the repo id.
-    pub fn model_name(&self) -> &str {
-        self.repo_id
-            .split_once('/')
-            .map_or(&self.repo_id, |(_, n)| n)
+    /// The torrent's root name: `<org>--<repo>@<commit_12>` (Packing Standard v1.1, upstream #417). The
+    /// revision is a checked commit id: `job_problem` refuses a job without one.
+    pub fn torrent_name(&self) -> String {
+        packing_name(&self.repo_id, &self.revision)
     }
 }
 

@@ -75,7 +75,7 @@ pub fn decide(plan: &Plan, held: &[HeldFile], budget_bytes: u64, fleet_dir: &Pat
     };
     // A stable sort, highest rank first, keeps the evict list's order among equals (as Python's does).
     pool.sort_by_key(|(e, _)| std::cmp::Reverse(rank(e)));
-    for model in &plan.models {
+    for (model_rank, model) in plan.models.iter().enumerate() {
         let mut fitting = Vec::new();
         for file in &model.files {
             if held_keys.contains(&(model.infohash.as_str(), file.path.as_str())) {
@@ -85,10 +85,18 @@ pub fn decide(plan: &Plan, held: &[HeldFile], budget_bytes: u64, fleet_dir: &Pat
             // Evict only when the file fits after the evictions: a file too big for the budget is
             // skipped without taking anything held down with it.
             let mut room = occupied;
-            let mut taken = 0;
-            while taken < pool.len() && room + need > budget {
-                room -= pool[taken].1;
-                taken += 1;
+            let mut taken = Vec::new();
+            for (i, (entry, bytes)) in pool.iter().enumerate() {
+                if room + need <= budget {
+                    break;
+                }
+                // A complete file at this model's priority or higher stays seeded (upstream #397):
+                // only partials or lower-priority files make room.
+                if !entry.partial && rank(entry) <= model_rank {
+                    continue;
+                }
+                taken.push(i);
+                room -= bytes;
             }
             if room + need > budget {
                 let left = (budget - occupied).max(0);
@@ -99,9 +107,10 @@ pub fn decide(plan: &Plan, held: &[HeldFile], budget_bytes: u64, fleet_dir: &Pat
                 });
                 continue;
             }
-            decision
-                .evictions
-                .extend(pool.drain(..taken).map(|(e, _)| e));
+            // In pool order (least priority first); each removal shifts the later indices down by one.
+            for (removed, i) in taken.into_iter().enumerate() {
+                decision.evictions.push(pool.remove(i - removed).0);
+            }
             occupied = room + need;
             fitting.push(file.clone());
         }

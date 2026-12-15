@@ -75,7 +75,7 @@ Fallbacks:
 
 ### Differences from the Python client
 
-Parity target: upstream `pirateface_cli` at commit `3470e25` (2026-12-14).
+Parity target: upstream `pirateface_cli` at commit `9c5c4e1` (0.3.2, 2026-12-15).
 
 - `pf submit` does not add per-file swarms; only `pf seed` does.
 - The in-process engine (librqbit, used by `download` and smart-seed) joins hybrid torrents by their v1
@@ -107,7 +107,7 @@ Parity target: upstream `pirateface_cli` at commit `3470e25` (2026-12-14).
   valid `owner/name` ids, before either is used in a path or URL.
 - File names with control characters are refused on every platform (Python refuses them on Windows only),
   and remote error text is printed with control characters escaped.
-- `pf seed`/`pf submit` also skip SSH keys of every type, `.p12`/`.pfx`, `credentials.json` and `token`.
+- `pf seed`/`pf submit`/`pf work` also skip SSH keys of every type, `.p12`/`.pfx`, `credentials.json` and `token`.
 - `pf origin --index` skips lines over 4 MiB.
 - Error text that comes from a library (JSON parsing, connection failures) is worded differently.
 - Python's `huggingface_hub` hook, which reroutes `hf download` through the swarm, has no equivalent:

@@ -6,6 +6,7 @@ use std::process::ExitCode;
 use pirateface::download::Downloader;
 use pirateface::restore::{self, Outcome};
 use pirateface::seed::{Seeder, SubmitArgs, checks, hashing_threads, package};
+use pirateface::util::paths::packing_name;
 use pirateface::util::patterns::{COMMIT_ANY, is_repo};
 use pirateface::{Config, account};
 
@@ -78,10 +79,14 @@ pub async fn submit(a: SubmitCli) -> anyhow::Result<ExitCode> {
         anyhow::bail!("{} is not a folder", folder.display());
     }
     let src = std::fs::canonicalize(&folder)?;
-    let name = a.name.unwrap_or_else(|| {
-        src.file_name()
+    // A repo@revision pack is named <org>--<repo>@<commit_12> (Packing Standard v1.1, upstream #417);
+    // a pack of a local folder with no commit keeps the folder's name. --revision is checked above.
+    let name = a.name.unwrap_or_else(|| match &a.revision {
+        Some(rev) => packing_name(&repo, rev),
+        None => src
+            .file_name()
             .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_default()
+            .unwrap_or_default(),
     });
     if !package::unportable(std::slice::from_ref(&name)).is_empty() {
         anyhow::bail!("{name:?} can't be a folder name on Windows; pass --name");

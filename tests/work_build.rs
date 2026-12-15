@@ -88,7 +88,8 @@ async fn run(
 /// The torrent and block hashes the folder builder makes from the same files.
 fn reference(files: &[(&str, Vec<u8>)]) -> (Vec<u8>, Vec<u8>) {
     let dir = tempfile::tempdir().unwrap();
-    let root = dir.path().join("model");
+    // The folder builder names the torrent after its root: the v1.1 name pf work gives `org/model`.
+    let root = dir.path().join(format!("org--model@{}", &REV[..12]));
     for (p, d) in files {
         let f = root.join(p);
         std::fs::create_dir_all(f.parent().unwrap()).unwrap();

@@ -5,4 +5,5 @@ pub mod hash;
 pub mod paths;
 pub mod patterns;
 pub mod size;
+pub mod skip;
 pub mod text;

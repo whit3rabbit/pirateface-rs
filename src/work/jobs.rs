@@ -109,6 +109,12 @@ async fn attempt(ctx: &Ctx, opts: &Opts, job: &Job, saved: Progress) -> WorkResu
 }
 
 async fn build_and_prove(ctx: &Ctx, opts: &Opts, job: &Job, total: u64) -> WorkResult<Submission> {
+    if job.files.is_empty() {
+        return Err(WorkError::Failed(format!(
+            "{}: every leased file is excluded from the torrent; nothing to build",
+            job.repo_id
+        )));
+    }
     let paths: Vec<&str> = job.files.iter().map(|f| f.path.as_str()).collect();
     if let Some(why) = listing_problems(paths.iter().copied()).into_iter().next() {
         return Err(WorkError::Failed(format!("refusing to pack {why}")));
@@ -130,11 +136,16 @@ async fn build_and_prove(ctx: &Ctx, opts: &Opts, job: &Job, total: u64) -> WorkR
 }
 
 pub async fn process_job(ctx: &Ctx, opts: &Opts, job: Job) -> WorkResult<Polled> {
+    let (job, skipped) = job.without_skipped();
     let total = job_size(&job, opts.max_bytes)?;
     let rev: String = job.revision.chars().take(12).collect();
+    let mut files = job.files.len().to_string();
+    if skipped > 0 {
+        files.push_str(&format!(" (skipped {skipped})"));
+    }
     aligned(&[
         ("revision", rev),
-        ("files", job.files.len().to_string()),
+        ("files", files),
         ("size", gb(total)),
         ("leased", job.repo_id.clone()),
     ]);
@@ -277,6 +288,8 @@ pub async fn work_once(ctx: &Ctx, opts: &Opts) -> WorkResult<Polled> {
 
 /// Renew and process the saved job. `Nothing` when the saved lease can no longer be kept.
 pub async fn resume_once(ctx: &Ctx, opts: &Opts, saved: Job) -> WorkResult<Polled> {
+    // Size the saved lease by the files it will build, as a new lease is.
+    let (saved, _) = saved.without_skipped();
     if let Err(e) = job_size(&saved, opts.max_bytes) {
         state::clear(&ctx.lane, false)?;
         return Err(e);
