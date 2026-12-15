@@ -27,7 +27,34 @@ Every binding reports the same codes: `invalid`, `cancelled`, `unreachable`, `li
 ## Events
 
 Downloads report `plan`, `file_start`, `progress`, `fallback`, `file_done` and `note` events (the
-`kind` field) on a background thread. Keep listeners quick and hop to your UI thread yourself.
+`kind` field) on a background thread of the call's own, one at a time and in order. Hop to your UI
+thread yourself. A slow listener delays later events, never the download: events wait in a small
+queue (one pending `progress` per file, newer totals replacing older ones), and the call returns
+once the listener has had every event. If the call is cancelled, events still queued are dropped.
+
+`progress` comes at most about 10 times a second per file (each carries the running total, so the
+skipped ones lose nothing); the other kinds always arrive. In Node the queue to the JS thread holds 256
+events; when it is full, delivery waits for room (the download does not).
+
+## Limits
+
+Every binding refuses, with `invalid`, a request over these limits, before anything is sent:
+
+| What | Limit |
+| --- | --- |
+| `concurrency` | 0 (default, 8) to 64 |
+| `files` in one request | 10,000 |
+| a file path, `localDir`, `hfCache`, `cacheDir` | 4096 bytes |
+| `repo`, `revision`, `quant`, `hfToken` | 1024 bytes |
+| `stallTimeoutSecs`, `metadataTimeoutSecs` | 86400 (one day) |
+| C: request JSON / options JSON | 1 MiB / 64 KiB |
+
+## Tokens
+
+The options' `Debug` (Rust), `__repr__`/`__str__` (Python), `description` (Swift) and `toString`
+(Kotlin) show `hfToken` as `<redacted>`. The field itself still holds the token (`options.hf_token`,
+`vars(options)` in Python, the plain JS object in Node), so don't log raw option objects; log the
+fields you need.
 
 ## Swift
 
@@ -99,3 +126,9 @@ bindings/c/tests/run-smoke.sh       # compile tests/smoke.c against the header a
 Link `libpirateface_c.a` (or the dynamic library). On macOS also link the Security,
 SystemConfiguration and CoreFoundation frameworks. Calls block the calling thread; the event callback
 runs on background threads and must not call back into the client.
+
+Strings the library returns through an `out` pointer, and from `pf_last_error`, belong to the caller:
+free each once with `pf_string_free`, passing back the same pointer with its bytes and NUL unchanged
+(never `free()`, never write into it). `pf_version()` is static and `event_json` is borrowed for the
+callback; free neither. On failure every `out` pointer is set to NULL, so freeing it unconditionally
+is safe.

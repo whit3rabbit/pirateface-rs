@@ -38,8 +38,10 @@ typedef struct pf_client pf_client;
 
 /**
  * Receives one event as JSON (`kind`: plan, file_start, progress, fallback, file_done, note).
- * Called from background threads, possibly several at once; `event_json` is valid only during the
- * call. `user` is the pointer given with the callback.
+ * Called on one background thread per download, one event at a time and in order, never after
+ * `pf_download`/`pf_get` returns (so `user` may be freed then). A slow callback delays later
+ * events, not the download. `event_json` is valid only during the call. `user` is the pointer
+ * given with the callback.
  */
 typedef void (*pf_event_cb)(const char *event_json, void *user);
 
@@ -54,15 +56,21 @@ const char *pf_version(void);
 
 /**
  * The calling thread's last error as JSON `{"code": ..., "message": ...}`, or NULL if the last
- * call succeeded. Free with `pf_string_free`.
+ * call succeeded. A new string each call: free each one with `pf_string_free`.
  */
 char *pf_last_error(void);
 
 /**
- * Free a string this library returned. NULL is ignored.
+ * Free a string this library returned through an `out` pointer or from `pf_last_error`. NULL is
+ * ignored. Do not use it on `pf_version()` (static) or on an event's `event_json` (borrowed).
+ *
+ * Returned strings are read-only: the caller must pass back the exact pointer it got, with the
+ * bytes and the terminating NUL unchanged. Writing into the string (even shortening it with an
+ * early NUL) or freeing it with `free()` is undefined behavior, because the allocation is
+ * rebuilt from its length.
  *
  * # Safety
- * `s` is NULL or a string from this library, freed once.
+ * `s` is NULL or a string from this library, unmodified and freed once.
  */
 void pf_string_free(char *s);
 
@@ -70,7 +78,7 @@ void pf_string_free(char *s);
  * Create a client. Settings come from the environment (like the `pf` CLI), then `options_json`
  * on top (NULL or "" for none; unknown keys are refused). Keys: hfToken, hfCache, cacheDir,
  * hfFirst, useSwarm, disabled, noUpload, uploadRate, downloadRate, stallTimeoutSecs,
- * metadataTimeoutSecs.
+ * metadataTimeoutSecs. At most 64 KiB; timeouts at most 86400 seconds. `*out` is NULL on failure.
  *
  * # Safety
  * `options_json` is NULL or a NUL-terminated string; `out` is valid for one pointer write.
@@ -115,8 +123,9 @@ void pf_cancel_cancel(const pf_cancel *cancel);
 void pf_cancel_free(pf_cancel *cancel);
 
 /**
- * What a request covers, as JSON in `*out_json`. `request_json`: {"repo": "owner/name",
- * "revision"?, "files"?: [...], "localDir"?, "concurrency"?}. `cancel` may be NULL.
+ * What a request covers, as JSON in `*out_json` (free with `pf_string_free`; NULL on failure).
+ * `request_json`: {"repo": "owner/name", "revision"?, "files"?: [...], "localDir"?,
+ * "concurrency"?}, at most 1 MiB, 10000 files and a concurrency of 64. `cancel` may be NULL.
  *
  * # Safety
  * Pointers are NULL or valid as documented for each parameter.
@@ -128,7 +137,8 @@ int32_t pf_plan(const pf_client *client,
 
 /**
  * Download a repo (or some files). The result JSON (`repo`, `commit`, `root`, `files`) goes to
- * `*out_json`. `on_event` and `cancel` may be NULL.
+ * `*out_json` (free with `pf_string_free`; NULL on failure). `request_json` as for `pf_plan`.
+ * `on_event` and `cancel` may be NULL. Progress events come at most about 10 a second per file.
  *
  * # Safety
  * Pointers are NULL or valid as documented; `on_event` must be callable from any thread.
@@ -141,8 +151,8 @@ int32_t pf_download(const pf_client *client,
                     char **out_json);
 
 /**
- * One file, like `hf_hub_download`: its local path in `*out_path`. `revision`, `on_event` and
- * `cancel` may be NULL.
+ * One file, like `hf_hub_download`: its local path in `*out_path` (free with `pf_string_free`;
+ * NULL on failure). `revision`, `on_event` and `cancel` may be NULL.
  *
  * # Safety
  * Pointers are NULL or valid as documented; `on_event` must be callable from any thread.
@@ -157,7 +167,8 @@ int32_t pf_get(const pf_client *client,
                char **out_path);
 
 /**
- * The site's answer for a repo, as JSON (`status`: found, not_listed, license_required, unusable).
+ * The site's answer for a repo, as JSON in `*out_json` (free with `pf_string_free`; NULL on
+ * failure). `status`: found, not_listed, license_required, unusable.
  * `quant` and `cancel` may be NULL.
  *
  * # Safety

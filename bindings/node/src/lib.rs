@@ -26,13 +26,19 @@ fn js_error(e: BindError) -> napi::Error {
 
 /// `(event) => void`, called on the JS thread. (Spelled out in signatures: napi's TypeScript
 /// generator does not resolve type aliases.)
+///
+/// The queue to the JS thread holds 256 events (napi's default, 0, is unbounded). The shared core
+/// calls this from the download's own delivery thread, never a runtime thread, so a blocking call
+/// is safe: when a slow listener fills the queue, only delivery waits (progress piles up as one
+/// pending total per file meanwhile), never the download.
 fn listener(
-    cb: Option<Arc<ThreadsafeFunction<Event, (), Event, Status, false>>>,
+    cb: Option<Arc<ThreadsafeFunction<Event, (), Event, Status, false, false, 256>>>,
 ) -> Option<Listener> {
     cb.map(|cb| {
         Arc::new(move |e: pirateface_bindings_shared::EventData| {
-            // NonBlocking: a slow JS listener must never stall the download threads.
-            let _ = cb.call(e.into(), ThreadsafeFunctionCallMode::NonBlocking);
+            // Ok, or Closing: the JS environment is shutting down and no one is left to tell. A
+            // listener's trouble must never fail the download itself.
+            let _ = cb.call(e.into(), ThreadsafeFunctionCallMode::Blocking);
         }) as Listener
     })
 }
@@ -101,7 +107,7 @@ impl Client {
     pub async fn download(
         &self,
         request: DownloadRequest,
-        on_event: Option<Arc<ThreadsafeFunction<Event, (), Event, Status, false>>>,
+        on_event: Option<Arc<ThreadsafeFunction<Event, (), Event, Status, false, false, 256>>>,
         cancel: Option<&CancelToken>,
     ) -> Result<Outcome> {
         let out = self
@@ -118,7 +124,7 @@ impl Client {
         repo: String,
         path: String,
         revision: Option<String>,
-        on_event: Option<Arc<ThreadsafeFunction<Event, (), Event, Status, false>>>,
+        on_event: Option<Arc<ThreadsafeFunction<Event, (), Event, Status, false, false, 256>>>,
         cancel: Option<&CancelToken>,
     ) -> Result<String> {
         self.core

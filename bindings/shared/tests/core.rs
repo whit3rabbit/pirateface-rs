@@ -219,3 +219,44 @@ fn error_codes_and_messages() {
         "invalid"
     );
 }
+
+#[test]
+fn a_stuck_listener_does_not_stall_the_download() {
+    let s = servers();
+    let dir = tempfile::tempdir().unwrap();
+    let core = Arc::new(core(&s, dir.path()));
+    let gate = Arc::new(Mutex::new(()));
+    let held = gate.lock().unwrap();
+    let seen: Arc<Mutex<Vec<String>>> = Arc::default();
+    let (g, sink) = (gate.clone(), seen.clone());
+    // Stuck on its first event (plan) until the gate opens, like a paused JS debugger.
+    let listener: Listener = Arc::new(move |e| {
+        let _held = g.lock().unwrap();
+        sink.lock().unwrap().push(e.kind);
+    });
+    let c = core.clone();
+    let call = std::thread::spawn(move || c.block_on(c.download(tiny(), Some(listener), None)));
+    let placed = dir
+        .path()
+        .join("hub/models--org--tiny/snapshots")
+        .join(COMMIT)
+        .join("config.json");
+    let t0 = std::time::Instant::now();
+    while !placed.exists() {
+        assert!(
+            t0.elapsed() < std::time::Duration::from_secs(10),
+            "the download waited on the listener"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    // The bytes are in place, but the call has not returned: it waits for event delivery.
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    assert!(!call.is_finished());
+    drop(held);
+    let out = call.join().unwrap().unwrap();
+    assert_eq!(std::fs::read(&out.files[0].local).unwrap(), BODY);
+    // Every event was handed over before the call returned, in order.
+    let kinds = seen.lock().unwrap().clone();
+    assert_eq!(kinds.first().map(String::as_str), Some("plan"));
+    assert_eq!(kinds.last().map(String::as_str), Some("file_done"));
+}

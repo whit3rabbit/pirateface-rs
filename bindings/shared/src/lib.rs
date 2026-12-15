@@ -5,7 +5,10 @@
 //! and restoring send data to the site behind the CLI's confirmation prompts and stay out of here.
 
 pub mod data;
+pub mod delivery;
 pub mod error;
+pub mod events;
+pub mod limits;
 pub mod options;
 
 use std::future::Future;
@@ -20,7 +23,9 @@ pub use data::{EventData, LookupData, OutcomeData, PlanData, RequestData};
 pub use error::{BindError, BindResult};
 pub use options::ClientOptions;
 
-/// Receives download events. Called from runtime threads, so it must be cheap and thread-safe.
+/// Receives download events, on a delivery thread of the call's own (never a runtime thread), one at
+/// a time and in order. A slow listener delays later events, not the download; the call returns
+/// once every event has been handed over.
 pub type Listener = Arc<dyn Fn(EventData) + Send + Sync>;
 
 /// Cancels one call (or several, if shared). Cancelling the client cancels these too.
@@ -190,11 +195,23 @@ impl Core {
         req.validate()?;
         let token = self.call_token(cancel)?;
         let mut dl = self.dl.clone().with_cancel(token.clone());
-        if let Some(l) = listener {
+        // The listener runs on its own thread (see `delivery`): a slow one must never stall the
+        // download. Dropped with this future if the call is abandoned, which discards its queue.
+        let delivery = listener.map(delivery::Delivery::start).transpose()?;
+        if let Some(d) = &delivery {
+            let l = events::throttle(d.sink(), events::PROGRESS_EVERY);
             dl = dl.with_events(Arc::new(move |e| l(e.into())));
         }
         let work = async move { dl.download(&req.to_request()).await?.try_into() };
-        self.run(token, work).await
+        let out = self.run(token, work).await;
+        if let Some(d) = delivery {
+            // Every event is handed over before the result, unless the call was cancelled: then
+            // what is still queued is dropped rather than making the caller wait on the listener.
+            // (Not `token.is_cancelled()`: `run` cancels the token on every exit.)
+            let cancelled = matches!(&out, Err(e) if e.code == "cancelled");
+            d.finish(&self.handle()?, cancelled).await;
+        }
+        out
     }
 
     /// One file, like `hf_hub_download`: its local path.
@@ -230,6 +247,9 @@ impl Core {
             return Err(BindError::invalid(format!(
                 "{repo:?} is not an owner/name repo id"
             )));
+        }
+        if let Some(q) = &quant {
+            limits::check_len("quant", q, limits::MAX_FIELD_BYTES)?;
         }
         let token = self.call_token(cancel)?;
         let dl = self.dl.clone();

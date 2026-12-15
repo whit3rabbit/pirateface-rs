@@ -10,8 +10,12 @@ use pirateface::Config;
 use serde::Deserialize;
 
 use crate::error::{BindError, BindResult};
+use crate::limits::{
+    MAX_FIELD_BYTES, MAX_OPTIONS_JSON, MAX_PATH_BYTES, MAX_TIMEOUT_SECS, check_len,
+};
 
-#[derive(Debug, Clone, Default, Deserialize)]
+/// `Debug` is written out below so the token never reaches a log line.
+#[derive(Clone, Default, Deserialize)]
 #[serde(default, deny_unknown_fields, rename_all = "camelCase")]
 pub struct ClientOptions {
     /// Hugging Face token; unset keeps `HF_TOKEN` / the token file.
@@ -38,10 +42,44 @@ pub struct ClientOptions {
     pub metadata_timeout_secs: Option<f64>,
 }
 
+/// What `Debug` shows for a set token. Same marker as `Config`'s `Debug`.
+pub const REDACTED: &str = "<redacted>";
+
+impl std::fmt::Debug for ClientOptions {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.fmt_redacted("ClientOptions", f)
+    }
+}
+
+impl ClientOptions {
+    /// `Debug` output with the token replaced by `REDACTED`, under `name`. The binding crates'
+    /// own option types format through this, so there is one redaction rule.
+    pub fn fmt_redacted(&self, name: &str, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct(name)
+            .field("hf_token", &self.hf_token.as_ref().map(|_| REDACTED))
+            .field("hf_cache", &self.hf_cache)
+            .field("cache_dir", &self.cache_dir)
+            .field("hf_first", &self.hf_first)
+            .field("use_swarm", &self.use_swarm)
+            .field("disabled", &self.disabled)
+            .field("no_upload", &self.no_upload)
+            .field("upload_rate", &self.upload_rate)
+            .field("download_rate", &self.download_rate)
+            .field("stall_timeout_secs", &self.stall_timeout_secs)
+            .field("metadata_timeout_secs", &self.metadata_timeout_secs)
+            .finish()
+    }
+}
+
 fn secs(name: &str, v: f64) -> BindResult<Duration> {
     if !v.is_finite() || v < 0.0 {
         return Err(BindError::invalid(format!(
             "{name}: use a number of seconds, 0 or more"
+        )));
+    }
+    if v > MAX_TIMEOUT_SECS {
+        return Err(BindError::invalid(format!(
+            "{name}: use at most {MAX_TIMEOUT_SECS} seconds"
         )));
     }
     Duration::try_from_secs_f64(v).map_err(|_| {
@@ -55,12 +93,14 @@ fn folder(name: &str, v: &str) -> BindResult<PathBuf> {
     if v.trim().is_empty() {
         return Err(BindError::invalid(format!("{name}: give a folder path")));
     }
+    check_len(name, v, MAX_PATH_BYTES)?;
     Ok(PathBuf::from(v))
 }
 
 impl ClientOptions {
     /// Parse the JSON form the C binding takes. Unknown keys are refused, so a typo is not ignored.
     pub fn from_json(text: &str) -> BindResult<Self> {
+        check_len("options", text, MAX_OPTIONS_JSON)?;
         if text.trim().is_empty() {
             return Ok(Self::default());
         }
@@ -70,6 +110,8 @@ impl ClientOptions {
     pub fn apply(&self, c: &mut Config) -> BindResult<()> {
         if let Some(t) = &self.hf_token {
             let t = t.trim();
+            // Never quote the token in the message.
+            check_len("hfToken", t, MAX_FIELD_BYTES)?;
             c.hf_token = (!t.is_empty()).then(|| t.to_owned());
         }
         if let Some(v) = &self.hf_cache {

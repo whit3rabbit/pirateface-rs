@@ -1599,8 +1599,12 @@ public func FfiConverterTypeLookup_lift(_ buf: RustBuffer) throws -> Lookup {
 /**
  * Settings on top of the environment (`PF_*`, `HF_TOKEN`, `HF_HUB_CACHE`, ...). Every field is
  * optional; unset keeps the environment's value.
+ *
+ * `Debug` and `Display` are exported so the generated `__repr__`/`__str__` (Python), `description`
+ * (Swift) and `toString` (Kotlin) come from Rust, which redacts `hf_token`. The generated defaults
+ * would print every field.
  */
-public struct Options: Equatable, Hashable {
+public struct Options: Equatable, Hashable, CustomDebugStringConvertible, CustomStringConvertible {
     public let hfToken: String?
     public let hfCache: String?
     public let cacheDir: String?
@@ -1644,6 +1648,28 @@ public struct Options: Equatable, Hashable {
     
 
     
+// The local Rust `Debug` implementation.
+public var debugDescription: String {
+    return try!  FfiConverterString.lift(
+        try! rustCall() {
+        uniffiCallStatus in
+    uniffi_pirateface_ffi_fn_method_options_uniffi_trait_debug(
+            FfiConverterTypeOptions_lower(self),uniffiCallStatus
+    )
+}
+    )
+}
+// The local Rust `Display` implementation.
+public var description: String {
+    return try!  FfiConverterString.lift(
+        try! rustCall() {
+        uniffiCallStatus in
+    uniffi_pirateface_ffi_fn_method_options_uniffi_trait_display(
+            FfiConverterTypeOptions_lower(self),uniffiCallStatus
+    )
+}
+    )
+}
 }
 
 #if compiler(>=6)

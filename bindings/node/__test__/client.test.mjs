@@ -37,3 +37,10 @@ test('unreachable endpoints say so', async (t) => {
 test('bad options are refused', () => {
   assert.throws(() => new Client({ noUpload: true, uploadRate: 10 }), /invalid: /)
 })
+
+test('oversized requests are refused before any request goes out', async (t) => {
+  const c = client(t)
+  await assert.rejects(c.plan({ repo: 'org/model', concurrency: 65 }), /^Error: invalid: concurrency/)
+  const files = Array.from({ length: 10_001 }, (_, i) => `f${i}`)
+  await assert.rejects(c.plan({ repo: 'org/model', files }), /^Error: invalid: files/)
+})

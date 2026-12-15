@@ -62,4 +62,14 @@ final class ClientTests: XCTestCase {
     func testBadOptionsAreRefused() throws {
         XCTAssertThrowsError(try Client(options: Options(noUpload: true, uploadRate: 10)))
     }
+
+    func testOptionsNeverPrintTheToken() {
+        // description/debugDescription come from Rust (exported Display/Debug), which redacts it.
+        let secret = "hf_TESTtokenDoNotPrint0123456789"
+        let o = Options(hfToken: secret, hfCache: "/tmp/hub")
+        for shown in [String(describing: o), String(reflecting: o), "\(o)"] {
+            XCTAssertFalse(shown.contains(secret), shown)
+            XCTAssertTrue(shown.contains("<redacted>"), shown)
+        }
+    }
 }

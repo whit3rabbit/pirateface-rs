@@ -24,6 +24,19 @@ version the Pirate Face site accepts (`/api/cli`).
   metadata isolation, gated/private Hugging Face repo checks, per-file/proof/quant validation,
   `pf work`/`pf smart-seed`/`pf origin`/`pf dedupe`/`pf keep`/DHT bounds, CLI terminal output
   escaping, and language bindings input validation.
+- Bindings: the options' `Debug` (Rust), Python `str`/`repr`, Swift `description` and Kotlin
+  `toString` no longer show the Hugging Face token; it prints as `<redacted>`.
+- Bindings: requests and options have limits, refused with `invalid`: concurrency at most 64,
+  10,000 files, 4096-byte paths, 1024-byte repo/revision/quant/token, timeouts up to one day, and
+  1 MiB request / 64 KiB options JSON in C. A huge `concurrency` used to open that many downloads at once.
+- Bindings: `progress` events come at most about 10 a second per file instead of once per received
+  chunk. Listeners now run on a delivery thread per download call instead of inside the download, so
+  a slow listener (a busy JS event loop, a paused debugger, a slow C or Swift callback) no longer
+  stalls the download or the client, or trips stall timeouts. Pending progress is merged per file,
+  so the queue stays small, and a call returns only after its listener has had every event. Node's
+  queue to the JS thread is bounded (256) instead of unlimited.
+- C: every `out` pointer is set to NULL when a call fails, instead of keeping the caller's old value.
+  The header now spells out which strings to free and that they must not be modified.
 
 ## [0.2.0] - 2026-12-14
 

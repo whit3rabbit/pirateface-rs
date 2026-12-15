@@ -84,6 +84,8 @@ a `pf <cmd> --help` smoke run and an MSRV job. MSRV is 1.100: check it with
 - Mapping to plain data lives once, in `bindings/shared`. The other binding crates only mirror its types
   for their language; a new field goes in `shared` first, then in all three.
 - Bindings expose download-side calls only. Commands that send data to the site stay CLI-only.
+- Input limits (`bindings/shared/src/limits.rs`) and token redaction (`ClientOptions::fmt_redacted`)
+  live in `shared`. A new input field gets a limit there; a new secret field is redacted there.
 - `unsafe` is allowed only in `bindings/uniffi`, `bindings/node` and `bindings/c`. Every C entry point
   runs inside `guard` (no panic crosses `extern "C"`), with a `// SAFETY:` note per block.
 - Error codes (`bindings/shared/src/error.rs`) are a public contract: add codes, never rename them.

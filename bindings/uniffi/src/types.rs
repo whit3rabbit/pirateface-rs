@@ -6,7 +6,12 @@ use shared::BindError;
 
 /// Settings on top of the environment (`PF_*`, `HF_TOKEN`, `HF_HUB_CACHE`, ...). Every field is
 /// optional; unset keeps the environment's value.
-#[derive(Debug, Clone, Default, uniffi::Record)]
+///
+/// `Debug` and `Display` are exported so the generated `__repr__`/`__str__` (Python), `description`
+/// (Swift) and `toString` (Kotlin) come from Rust, which redacts `hf_token`. The generated defaults
+/// would print every field.
+#[derive(Clone, Default, uniffi::Record)]
+#[uniffi::export(Debug, Display)]
 pub struct Options {
     #[uniffi(default)]
     pub hf_token: Option<String>,
@@ -32,6 +37,18 @@ pub struct Options {
     pub stall_timeout_secs: Option<f64>,
     #[uniffi(default)]
     pub metadata_timeout_secs: Option<f64>,
+}
+
+impl std::fmt::Debug for Options {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        shared::ClientOptions::from(self.clone()).fmt_redacted("Options", f)
+    }
+}
+
+impl std::fmt::Display for Options {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Debug::fmt(self, f)
+    }
 }
 
 impl From<Options> for shared::ClientOptions {

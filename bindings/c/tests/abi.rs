@@ -1,9 +1,11 @@
 //! The exported C functions, called as C would, against mock servers (no swarm, no network).
-//! One test function: the endpoints come from the process environment, which tests must not race on.
+//! The endpoints come from the process environment, so the calls run in a child process that gets
+//! its own (see `the_c_abi_end_to_end`).
 
 #![allow(clippy::unwrap_used)] // panics are the failure signal in tests
 
 use std::ffi::{CStr, CString, c_char, c_void};
+use std::process::Command;
 use std::ptr;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -32,14 +34,36 @@ fn last_code() -> String {
     json["code"].as_str().unwrap().to_owned()
 }
 
+/// A token that is already cancelled. Leaked: the child exits right after.
+fn token_cancelled() -> *const pf_cancel {
+    let t = pf_cancel_new();
+    // SAFETY: a live token from pf_cancel_new.
+    unsafe { pf_cancel_cancel(t) };
+    t
+}
+
 unsafe extern "C" fn count(event_json: *const c_char, user: *mut c_void) {
     let json = unsafe { CStr::from_ptr(event_json) }.to_str().unwrap();
     assert!(json.contains("\"kind\""));
     unsafe { &*(user as *const AtomicUsize) }.fetch_add(1, Ordering::SeqCst);
 }
 
+/// Set in the child process that runs the checks (see `the_c_abi_end_to_end`).
+const CHILD: &str = "PF_C_ABI_CHILD";
+/// The child's scratch folder.
+const DIR: &str = "PF_C_ABI_DIR";
+
+/// The endpoints come from the environment, and `set_var` is unsound once other threads exist (the
+/// test harness and the mock servers' runtime have them). So the parent starts the mock servers and
+/// runs this same test binary again with a cleared environment that names them; the child runs the
+/// C calls and only reads its environment.
 #[test]
 fn the_c_abi_end_to_end() {
+    if let Some(dir) = std::env::var_os(DIR).filter(|_| std::env::var_os(CHILD).is_some()) {
+        // SAFETY: the checks call the C ABI as a C caller would, with valid arguments.
+        unsafe { abi_checks(std::path::Path::new(&dir)) };
+        return;
+    }
     let rt = tokio::runtime::Runtime::new().unwrap();
     let hf = rt.block_on(async {
         let sha = hex::encode(Sha256::digest(BODY));
@@ -56,24 +80,47 @@ fn the_c_abi_end_to_end() {
         // Doubles as the site: every other path is a 404 (not listed).
         hf
     });
-    // SAFETY: the only test in this binary, set before any client reads the environment.
-    unsafe {
-        std::env::set_var("PF_API", hf.uri());
-        std::env::set_var("HF_ENDPOINT", hf.uri());
-        std::env::set_var("PF_NO_RESCUE", "1");
-    }
     let dir = tempfile::tempdir().unwrap();
+    let out = Command::new(std::env::current_exe().unwrap())
+        .args(["the_c_abi_end_to_end", "--exact", "--nocapture"])
+        .env_clear()
+        // Windows sockets need SystemRoot; elsewhere this adds nothing.
+        .envs(std::env::var_os("SYSTEMROOT").map(|v| ("SYSTEMROOT", v)))
+        .env(CHILD, "1")
+        .env(DIR, dir.path())
+        .env("HOME", dir.path())
+        .env("XDG_CONFIG_HOME", dir.path().join("cfg"))
+        .env("PF_API", hf.uri())
+        .env("HF_ENDPOINT", hf.uri())
+        .env("PF_NO_RESCUE", "1")
+        .env("PF_LOG", "off")
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "child failed:\n{}\n{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    // The child must have run the checks, not filtered itself out.
+    assert!(String::from_utf8_lossy(&out.stdout).contains("1 passed"));
+    drop(rt);
+}
+
+/// # Safety
+/// Called once, in the child process.
+unsafe fn abi_checks(dir: &std::path::Path) {
     let opts = serde_json::json!({
         "hfToken": "", "useSwarm": false,
-        "hfCache": dir.path().join("hub"), "cacheDir": dir.path().join("pf"),
+        "hfCache": dir.join("hub"), "cacheDir": dir.join("pf"),
     })
     .to_string();
 
     unsafe {
         assert!(!CStr::from_ptr(pf_version()).to_str().unwrap().is_empty());
 
-        // Unknown option keys are refused, not ignored.
-        let mut client: *mut pf_client = ptr::null_mut();
+        // Unknown option keys are refused, not ignored; `client` is reset to NULL.
+        let mut client: *mut pf_client = ptr::dangling_mut();
         assert_eq!(
             pf_client_new(c("{\"hfEndpoint\": \"x\"}").as_ptr(), &mut client),
             PF_ERROR
@@ -150,11 +197,37 @@ fn the_c_abi_end_to_end() {
             PF_ERROR
         );
         assert_eq!(last_code(), "invalid");
+        // A failure leaves NULL in `out`, not whatever the caller had there.
+        let mut out: *mut c_char = ptr::dangling_mut();
         assert_eq!(
             pf_plan(client, c("{").as_ptr(), ptr::null(), &mut out),
             PF_ERROR
         );
         assert_eq!(last_code(), "invalid");
+        assert!(out.is_null());
+        let mut p: *mut c_char = ptr::dangling_mut();
+        assert_eq!(
+            pf_get(
+                client,
+                c("org/tiny").as_ptr(),
+                ptr::null(),
+                c("config.json").as_ptr(),
+                None,
+                ptr::null_mut(),
+                token_cancelled(),
+                &mut p,
+            ),
+            PF_ERROR
+        );
+        assert!(p.is_null());
+        let mut out: *mut c_char = ptr::dangling_mut();
+        let big = c(&format!(r#"{{"repo": "org/tiny", "concurrency": {}}}"#, 65));
+        assert_eq!(
+            pf_plan(client, big.as_ptr(), ptr::null(), &mut out),
+            PF_ERROR
+        );
+        assert_eq!(last_code(), "invalid");
+        assert!(out.is_null());
         assert_eq!(
             pf_plan(ptr::null(), req.as_ptr(), ptr::null(), &mut out),
             PF_ERROR
@@ -217,5 +290,4 @@ fn the_c_abi_end_to_end() {
         pf_client_free(ptr::null_mut());
         pf_string_free(ptr::null_mut());
     }
-    drop(rt);
 }

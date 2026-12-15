@@ -44,3 +44,12 @@ def test_unreachable_endpoints(client):
 def test_bad_options_are_refused():
     with pytest.raises(PirateFaceError.Invalid):
         Client(Options(no_upload=True, upload_rate=10))
+
+
+def test_options_never_print_the_token():
+    # str/repr come from Rust (exported Debug/Display), which redacts the token.
+    secret = "hf_TESTtokenDoNotPrint0123456789"
+    o = Options(hf_token=secret, hf_cache="/tmp/hub")
+    for shown in (str(o), repr(o), f"{o}", str([o])):
+        assert secret not in shown
+        assert "<redacted>" in shown

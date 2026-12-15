@@ -8,6 +8,9 @@ use pirateface::util::text::printable;
 use serde::{Deserialize, Serialize};
 
 use crate::error::{BindError, BindResult};
+use crate::limits::{
+    MAX_CONCURRENCY, MAX_FIELD_BYTES, MAX_FILES, MAX_PATH_BYTES, MAX_REQUEST_JSON, check_len,
+};
 
 /// One download request.
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -20,16 +23,39 @@ pub struct RequestData {
     pub files: Vec<String>,
     /// Put files here instead of the hub cache.
     pub local_dir: Option<String>,
-    /// Files downloaded at once; 0 means the default (8).
+    /// Files downloaded at once; 0 means the default (8), at most `MAX_CONCURRENCY`.
     pub concurrency: u32,
 }
 
 impl RequestData {
     pub fn from_json(text: &str) -> BindResult<Self> {
+        check_len("request", text, MAX_REQUEST_JSON)?;
         serde_json::from_str(text).map_err(|e| BindError::invalid(format!("request: {e}")))
     }
 
+    /// Bounds every field before any request goes out. The repo id, revision and file paths get
+    /// their full checks in the library; this only caps their size.
     pub fn validate(&self) -> BindResult<()> {
+        check_len("repo", &self.repo, MAX_FIELD_BYTES)?;
+        if let Some(r) = &self.revision {
+            check_len("revision", r, MAX_FIELD_BYTES)?;
+        }
+        if self.files.len() > MAX_FILES {
+            return Err(BindError::invalid(format!(
+                "files: at most {MAX_FILES} paths per request; split it"
+            )));
+        }
+        for f in &self.files {
+            check_len("files", f, MAX_PATH_BYTES)?;
+        }
+        if let Some(d) = &self.local_dir {
+            check_len("localDir", d, MAX_PATH_BYTES)?;
+        }
+        if self.concurrency > MAX_CONCURRENCY {
+            return Err(BindError::invalid(format!(
+                "concurrency: use 0 (default) to {MAX_CONCURRENCY}"
+            )));
+        }
         if self
             .local_dir
             .as_deref()

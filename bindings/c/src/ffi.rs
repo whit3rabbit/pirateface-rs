@@ -1,4 +1,8 @@
 //! The exported functions. See `include/pirateface.h` for the C view.
+//!
+//! Strings returned through an `out` pointer (`*out_json`, `*out_path`) and by `pf_last_error` are
+//! owned by the caller and freed with `pf_string_free`. On failure every `out` pointer is set to
+//! NULL, so a caller can always free it unconditionally (`pf_string_free(NULL)` is a no-op).
 
 // C spellings (`pf_client`, `pf_event_cb`): these names are what the header shows.
 #![allow(non_camel_case_types)]
@@ -29,8 +33,10 @@ pub struct pf_cancel {
 }
 
 /// Receives one event as JSON (`kind`: plan, file_start, progress, fallback, file_done, note).
-/// Called from background threads, possibly several at once; `event_json` is valid only during the
-/// call. `user` is the pointer given with the callback.
+/// Called on one background thread per download, one event at a time and in order, never after
+/// `pf_download`/`pf_get` returns (so `user` may be freed then). A slow callback delays later
+/// events, not the download. `event_json` is valid only during the call. `user` is the pointer
+/// given with the callback.
 pub type pf_event_cb = Option<unsafe extern "C" fn(event_json: *const c_char, user: *mut c_void)>;
 
 /// The library version, e.g. "0.2.0". Static: do not free.
@@ -40,16 +46,22 @@ pub extern "C" fn pf_version() -> *const c_char {
 }
 
 /// The calling thread's last error as JSON `{"code": ..., "message": ...}`, or NULL if the last
-/// call succeeded. Free with `pf_string_free`.
+/// call succeeded. A new string each call: free each one with `pf_string_free`.
 #[unsafe(no_mangle)]
 pub extern "C" fn pf_last_error() -> *mut c_char {
     catch_unwind(last_error_ptr).unwrap_or(ptr::null_mut())
 }
 
-/// Free a string this library returned. NULL is ignored.
+/// Free a string this library returned through an `out` pointer or from `pf_last_error`. NULL is
+/// ignored. Do not use it on `pf_version()` (static) or on an event's `event_json` (borrowed).
+///
+/// Returned strings are read-only: the caller must pass back the exact pointer it got, with the
+/// bytes and the terminating NUL unchanged. Writing into the string (even shortening it with an
+/// early NUL) or freeing it with `free()` is undefined behavior, because the allocation is
+/// rebuilt from its length.
 ///
 /// # Safety
-/// `s` is NULL or a string from this library, freed once.
+/// `s` is NULL or a string from this library, unmodified and freed once.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pf_string_free(s: *mut c_char) {
     if !s.is_null() {
@@ -61,7 +73,7 @@ pub unsafe extern "C" fn pf_string_free(s: *mut c_char) {
 /// Create a client. Settings come from the environment (like the `pf` CLI), then `options_json`
 /// on top (NULL or "" for none; unknown keys are refused). Keys: hfToken, hfCache, cacheDir,
 /// hfFirst, useSwarm, disabled, noUpload, uploadRate, downloadRate, stallTimeoutSecs,
-/// metadataTimeoutSecs.
+/// metadataTimeoutSecs. At most 64 KiB; timeouts at most 86400 seconds. `*out` is NULL on failure.
 ///
 /// # Safety
 /// `options_json` is NULL or a NUL-terminated string; `out` is valid for one pointer write.
@@ -74,6 +86,9 @@ pub unsafe extern "C" fn pf_client_new(
         if out.is_null() {
             return Err(BindError::invalid("out is NULL"));
         }
+        // SAFETY: checked non-NULL; the caller promises it is writable. Cleared first so a
+        // failure leaves NULL, never the caller's stale value.
+        unsafe { *out = ptr::null_mut() };
         // SAFETY: forwarded from the caller.
         let opts =
             ClientOptions::from_json(unsafe { text(options_json, "options") }?.unwrap_or(""))?;
@@ -145,8 +160,9 @@ pub unsafe extern "C" fn pf_cancel_free(cancel: *mut pf_cancel) {
     }
 }
 
-/// What a request covers, as JSON in `*out_json`. `request_json`: {"repo": "owner/name",
-/// "revision"?, "files"?: [...], "localDir"?, "concurrency"?}. `cancel` may be NULL.
+/// What a request covers, as JSON in `*out_json` (free with `pf_string_free`; NULL on failure).
+/// `request_json`: {"repo": "owner/name", "revision"?, "files"?: [...], "localDir"?,
+/// "concurrency"?}, at most 1 MiB, 10000 files and a concurrency of 64. `cancel` may be NULL.
 ///
 /// # Safety
 /// Pointers are NULL or valid as documented for each parameter.
@@ -161,6 +177,9 @@ pub unsafe extern "C" fn pf_plan(
         if out_json.is_null() {
             return Err(BindError::invalid("out is NULL"));
         }
+        // SAFETY: checked non-NULL; the caller promises it is writable. Cleared first so a
+        // failure leaves NULL, never the caller's stale value.
+        unsafe { *out_json = ptr::null_mut() };
         // SAFETY: forwarded from the caller (all four).
         let (c, req, h) = unsafe {
             (
@@ -176,7 +195,8 @@ pub unsafe extern "C" fn pf_plan(
 }
 
 /// Download a repo (or some files). The result JSON (`repo`, `commit`, `root`, `files`) goes to
-/// `*out_json`. `on_event` and `cancel` may be NULL.
+/// `*out_json` (free with `pf_string_free`; NULL on failure). `request_json` as for `pf_plan`.
+/// `on_event` and `cancel` may be NULL. Progress events come at most about 10 a second per file.
 ///
 /// # Safety
 /// Pointers are NULL or valid as documented; `on_event` must be callable from any thread.
@@ -193,6 +213,9 @@ pub unsafe extern "C" fn pf_download(
         if out_json.is_null() {
             return Err(BindError::invalid("out is NULL"));
         }
+        // SAFETY: checked non-NULL; the caller promises it is writable. Cleared first so a
+        // failure leaves NULL, never the caller's stale value.
+        unsafe { *out_json = ptr::null_mut() };
         // SAFETY: forwarded from the caller.
         let (c, req, h) = unsafe {
             (
@@ -209,8 +232,8 @@ pub unsafe extern "C" fn pf_download(
     })
 }
 
-/// One file, like `hf_hub_download`: its local path in `*out_path`. `revision`, `on_event` and
-/// `cancel` may be NULL.
+/// One file, like `hf_hub_download`: its local path in `*out_path` (free with `pf_string_free`;
+/// NULL on failure). `revision`, `on_event` and `cancel` may be NULL.
 ///
 /// # Safety
 /// Pointers are NULL or valid as documented; `on_event` must be callable from any thread.
@@ -230,6 +253,9 @@ pub unsafe extern "C" fn pf_get(
         if out_path.is_null() {
             return Err(BindError::invalid("out is NULL"));
         }
+        // SAFETY: checked non-NULL; the caller promises it is writable. Cleared first so a
+        // failure leaves NULL, never the caller's stale value.
+        unsafe { *out_path = ptr::null_mut() };
         // SAFETY: forwarded from the caller.
         let (c, repo, rev, path, h) = unsafe {
             (
@@ -248,7 +274,8 @@ pub unsafe extern "C" fn pf_get(
     })
 }
 
-/// The site's answer for a repo, as JSON (`status`: found, not_listed, license_required, unusable).
+/// The site's answer for a repo, as JSON in `*out_json` (free with `pf_string_free`; NULL on
+/// failure). `status`: found, not_listed, license_required, unusable.
 /// `quant` and `cancel` may be NULL.
 ///
 /// # Safety
@@ -265,6 +292,9 @@ pub unsafe extern "C" fn pf_lookup(
         if out_json.is_null() {
             return Err(BindError::invalid("out is NULL"));
         }
+        // SAFETY: checked non-NULL; the caller promises it is writable. Cleared first so a
+        // failure leaves NULL, never the caller's stale value.
+        unsafe { *out_json = ptr::null_mut() };
         // SAFETY: forwarded from the caller.
         let (c, repo, quant, h) = unsafe {
             (
