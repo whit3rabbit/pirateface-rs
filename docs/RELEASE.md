@@ -86,7 +86,7 @@ cargo deny check
 cargo +1.100 check --all-features
 cargo +1.100 check --workspace --all-targets
 cargo build --release --locked
-for cmd in download seed submit work smart-seed restore index find-model dedupe origin keep; do target/release/pf "$cmd" --help >/dev/null || echo "FAIL $cmd"; done
+for cmd in download preview seed submit work smart-seed restore index find-model dedupe origin keep; do target/release/pf "$cmd" --help >/dev/null || echo "FAIL $cmd"; done
 cargo package --locked
 cargo publish --dry-run --locked
 ```
