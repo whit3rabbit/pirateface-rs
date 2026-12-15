@@ -233,7 +233,7 @@ jobs:
               -e "s/@@SHA_LINUX_ARM@@/$linux_arm/g" \
               -e "s/@@SHA_LINUX_INTEL@@/$linux_intel/g" \
               src/packaging/homebrew/pirateface.rb > pirateface.rb
-          if grep -q '@@' pirateface.rb; then echo "::error::unfilled token in the formula"; exit 1; fi
+          if grep -Eq '@@[A-Z_]+@@' pirateface.rb; then echo "::error::unfilled token in the formula"; exit 1; fi
           ruby -c pirateface.rb
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: steps.tap.outputs.available == 'true'
