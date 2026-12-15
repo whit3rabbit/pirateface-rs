@@ -1,6 +1,7 @@
 //! The `pf` command line. Mirrors the Python client's commands and flags.
 
 mod ask;
+mod dashboard;
 mod download;
 mod fleet;
 mod index;
@@ -42,6 +43,8 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Preview the download dashboard with simulated data, offline.
+    Preview,
     /// Get a model into the Hugging Face cache (or --local-dir).
     Download(download::Args),
     /// Seed it on Pirate Face, or submit it and seed it. Files are only read, never changed or uploaded.
@@ -85,6 +88,10 @@ enum Command {
 
 async fn run(cli: Cli) -> anyhow::Result<ExitCode> {
     match cli.command {
+        Command::Preview => {
+            dashboard::preview().await;
+            Ok(ExitCode::SUCCESS)
+        }
         Command::Download(args) => download::run(args).await,
         Command::Seed(args) => seed::run(args).await,
         Command::Submit(args) => upload::submit(args).await,

@@ -87,7 +87,7 @@ jobs:
       - run: |
           cargo build --release
           # Every pf subcommand; add new ones here (docs/RELEASE.md checks this before a release).
-          for cmd in download seed submit work smart-seed restore index find-model dedupe origin keep; do target/release/pf "$cmd" --help >/dev/null; done
+          for cmd in download preview seed submit work smart-seed restore index find-model dedupe origin keep; do target/release/pf "$cmd" --help >/dev/null; done
 
   # Language bindings (bindings/). They use the Node, Python and Swift the runners ship with, so no
   # extra actions; the build tools are pinned below.

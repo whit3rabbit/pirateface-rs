@@ -205,7 +205,7 @@ fn plan(files: usize, bytes: u64) -> Event {
 #[test]
 fn a_download_draws_notes_a_total_and_file_bars() {
     let screen = Screen::default();
-    let r = Renderer::with_target(screen.target(), false, true, false);
+    let r = Renderer::with_target(screen.target(), false, true, false, false);
     r.handle(plan(3, 1000));
     r.handle(Event::FileDone {
         path: "config.json".into(),
@@ -277,7 +277,7 @@ fn a_download_draws_notes_a_total_and_file_bars() {
 #[test]
 fn no_total_bar_unless_asked() {
     let screen = Screen::default();
-    let r = Renderer::with_target(screen.target(), false, false, false);
+    let r = Renderer::with_target(screen.target(), false, false, false, false);
     r.handle(plan(2, 10));
     r.handle(Event::FileStart {
         path: "a".into(),
@@ -301,7 +301,7 @@ fn no_total_bar_unless_asked() {
 fn notes_dim_their_label_only_when_coloring() {
     for color in [true, false] {
         let screen = Screen::default();
-        let r = Renderer::with_target(screen.target(), false, false, color);
+        let r = Renderer::with_target(screen.target(), false, false, color, false);
         r.handle(Event::Note("hello".into()));
         let out = screen.text();
         assert!(out.contains("hello"), "{out}");
@@ -312,7 +312,7 @@ fn notes_dim_their_label_only_when_coloring() {
 #[test]
 fn quiet_prints_no_notes() {
     let screen = Screen::default();
-    let r = Renderer::with_target(screen.target(), true, true, false);
+    let r = Renderer::with_target(screen.target(), true, true, false, false);
     r.handle(plan(1, 10));
     r.handle(Event::Note("hello".into()));
     r.finish();

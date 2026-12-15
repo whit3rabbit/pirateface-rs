@@ -47,6 +47,9 @@ pub struct Args {
     /// Files downloaded at once (default: PF_MAX_WORKERS, else 8).
     #[arg(long, value_parser = clap::value_parser!(u16).range(1..=32))]
     max_workers: Option<u16>,
+    /// Use individual progress bars instead of the default terminal dashboard.
+    #[arg(long)]
+    no_tui: bool,
     /// No progress output.
     #[arg(long, short)]
     quiet: bool,
@@ -94,8 +97,7 @@ pub async fn run(args: Args) -> anyhow::Result<ExitCode> {
     config.hf_first |= args.hf_first;
     let quiet = args.quiet || config.quiet;
     let target = Target::parse(&args.repo_id)?;
-    // Magnets already draw one bar for the whole torrent.
-    let renderer = Renderer::new(quiet, matches!(target, Target::Repo(_)));
+    let renderer = Renderer::download(quiet, !args.no_tui, matches!(target, Target::Magnet(_)));
     let dl = Downloader::new(config)?.with_events(renderer.sink());
     match target {
         Target::Magnet(magnet) => {
@@ -155,5 +157,23 @@ async fn save_torrent(dl: &Downloader, repo: &str, path: &std::path::Path) {
             }
         }
         None => eprintln!("[pirateface] no .torrent saved: this repo has no swarm"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{Cli, Command};
+    use clap::Parser;
+
+    #[test]
+    fn dashboard_is_default_and_can_be_disabled() {
+        for (flags, disabled) in [(vec![], false), (vec!["--no-tui"], true)] {
+            let cli = Cli::try_parse_from(["pf", "download", "org/model"].into_iter().chain(flags))
+                .unwrap();
+            let Command::Download(args) = cli.command else {
+                panic!("expected download")
+            };
+            assert_eq!(args.no_tui, disabled);
+        }
     }
 }

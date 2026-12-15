@@ -22,6 +22,7 @@ pub struct Summary {
 }
 
 pub struct Renderer {
+    dashboard: Option<Mutex<super::dashboard::Dashboard>>,
     multi: MultiProgress,
     bars: Mutex<HashMap<String, ProgressBar>>,
     /// The whole-repo bar, when `show_total` and a plan has arrived.
@@ -52,13 +53,23 @@ pub fn ansi_env(env: Env, windows: bool) -> bool {
 impl Renderer {
     /// `show_total`: a whole-repo bar above the file bars. Off where one bar already covers the whole
     /// torrent (magnet downloads, Smart Seeding).
+    #[cfg(feature = "torrent")]
     pub fn new(quiet: bool, show_total: bool) -> Arc<Self> {
+        Self::build(quiet, show_total, false)
+    }
+
+    pub fn download(quiet: bool, tui: bool, magnet: bool) -> Arc<Self> {
+        Self::build(quiet, !magnet, tui)
+    }
+
+    fn build(quiet: bool, show_total: bool, tui: bool) -> Arc<Self> {
         let target = if quiet || !std::io::stderr().is_terminal() {
             ProgressDrawTarget::hidden()
         } else {
             ProgressDrawTarget::stderr()
         };
-        Self::with_target(target, quiet, show_total, ansi())
+        let tui = tui && env_text(&process_env, "TERM").as_deref() != Some("dumb");
+        Self::with_target(target, quiet, show_total, ansi(), tui)
     }
 
     /// `new` with the draw target and the color decision given (tests draw into memory).
@@ -67,9 +78,17 @@ impl Renderer {
         quiet: bool,
         show_total: bool,
         color: bool,
+        tui: bool,
     ) -> Arc<Self> {
+        let multi = MultiProgress::with_draw_target(target);
+        let dashboard = if tui && !multi.is_hidden() {
+            super::dashboard::Dashboard::new(&multi, !show_total, color).map(Mutex::new)
+        } else {
+            None
+        };
         Arc::new(Renderer {
-            multi: MultiProgress::with_draw_target(target),
+            dashboard,
+            multi,
             bars: Mutex::new(HashMap::new()),
             total: Mutex::new(None),
             show_total,
@@ -110,6 +129,29 @@ impl Renderer {
     }
 
     pub fn handle(&self, event: Event) {
+        if let Event::FileDone { source, .. } = &event
+            && let Ok(mut summary) = self.summary.lock()
+        {
+            *summary.by_source.entry(*source).or_default() += 1;
+        }
+        if let Event::Note(text) = &event {
+            return self.note("note", text);
+        }
+        if let Event::Fallback { path, from, reason } = &event {
+            self.note(
+                "retry",
+                &format!(
+                    "{path}: {} failed ({reason}); trying the next source",
+                    from.label()
+                ),
+            );
+        }
+        if let Some(ui) = &self.dashboard
+            && let Ok(mut ui) = ui.lock()
+        {
+            ui.handle(event);
+            return;
+        }
         match event {
             Event::Plan {
                 repo,
@@ -145,32 +187,22 @@ impl Renderer {
                 }
                 self.with_total(|t| t.progress(&path, done));
             }
-            Event::Fallback { path, from, reason } => {
+            Event::Fallback { path, .. } => {
                 if let Some(bar) = self.bars.lock().ok().and_then(|mut b| b.remove(&path)) {
                     bar.finish_and_clear();
                 }
                 self.with_total(|t| t.fallback(&path));
-                self.note(
-                    "retry",
-                    &format!(
-                        "{path}: {} failed ({reason}); trying the next source",
-                        from.label()
-                    ),
-                );
             }
             Event::FileDone { path, source, size } => {
                 if let Some(bar) = self.bars.lock().ok().and_then(|mut b| b.remove(&path)) {
                     bar.finish_and_clear();
                 }
                 self.with_total(|t| t.finish(&path, size, source == Source::Cached));
-                if let Ok(mut s) = self.summary.lock() {
-                    *s.by_source.entry(source).or_default() += 1;
-                }
                 if source != Source::Cached {
                     self.note(source.label(), &format!("{path} ({})", human(size)));
                 }
             }
-            Event::Note(text) => self.note("note", &text),
+            Event::Note(_) => {}
         }
     }
 
@@ -182,6 +214,11 @@ impl Renderer {
     pub fn finish(&self) {
         if let Some(t) = self.total.lock().ok().and_then(|mut t| t.take()) {
             t.clear();
+        }
+        if let Some(ui) = &self.dashboard
+            && let Ok(ui) = ui.lock()
+        {
+            ui.clear();
         }
         let counts = self
             .summary

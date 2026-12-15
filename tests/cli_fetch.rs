@@ -62,6 +62,19 @@ async fn download_prints_only_the_snapshot_path() {
     assert_eq!(out(&o).lines().count(), 1, "stdout is result paths only");
     assert_eq!(std::fs::read(snap.join("w.bin")).unwrap(), BODY);
 
+    for quiet in [false, true] {
+        let mut args = vec!["download", "org/model"];
+        if quiet {
+            args.push("-q");
+        }
+        let result = pf_async(dir.path(), &args, &env).await;
+        assert!(result.status.success(), "{}", err(&result));
+        assert_eq!(out(&result), out(&o));
+        assert!(!err(&result).contains("unofficial"));
+        assert!(!err(&result).contains('\x1b'));
+        assert_eq!(err(&result).is_empty(), quiet);
+    }
+
     // --file prints each file's path instead, and --local-dir puts it there.
     let o = pf_async(
         dir.path(),
