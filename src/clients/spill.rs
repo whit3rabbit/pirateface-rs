@@ -249,7 +249,8 @@ impl Spill {
             };
             id = Some(tid.clone());
             self.call(json!({"op": "recheck", "id": tid})).await?;
-            let deadline = Instant::now() + timeout;
+            let (start, deadline) = (Instant::now(), Instant::now() + timeout);
+            let mut checking = false;
             while Instant::now() < deadline {
                 let row = self.call(json!({"op": "get", "id": tid})).await?;
                 // A failed recheck can sit in "queued" with a retry time: the error decides first.
@@ -257,10 +258,14 @@ impl Spill {
                     break;
                 }
                 let state = row["state"].as_str().unwrap_or_default();
-                if !matches!(
+                let busy = matches!(
                     state,
                     "checking" | "queued" | "starting" | "recovering" | "stopping"
-                ) {
+                );
+                checking |= busy;
+                // The state from before the recheck is no answer until a check was seen or the
+                // grace has passed.
+                if !busy && (checking || start.elapsed() >= super::RECHECK_GRACE) {
                     if row["completed"].as_bool() == Some(true) {
                         self.call(json!({"op": "resume", "id": tid})).await?;
                         return Ok(Recheck::Seeding);

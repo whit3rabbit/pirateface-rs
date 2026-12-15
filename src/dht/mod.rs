@@ -49,17 +49,29 @@ pub struct Dht {
 
 impl Dht {
     /// A client that starts from the public routers. A router that can't be resolved is skipped; with
-    /// none, lookups simply find nothing (as a libtorrent session that never bootstraps).
+    /// none resolved it is an error, never a client that silently finds nothing.
     pub async fn new() -> Result<Self> {
+        // Resolved at once, so one hanging lookup cannot use up the others' time.
+        let mut lookups = tokio::task::JoinSet::new();
+        for host in BOOTSTRAP {
+            lookups.spawn(tokio::time::timeout(
+                RESOLVE_TIMEOUT,
+                tokio::net::lookup_host(host),
+            ));
+        }
         let mut addrs = Vec::new();
-        let resolve = async {
-            for host in BOOTSTRAP {
-                if let Ok(found) = tokio::net::lookup_host(host).await {
-                    addrs.extend(found.filter(SocketAddr::is_ipv4).take(4));
-                }
+        while let Some(done) = lookups.join_next().await {
+            if let Ok(Ok(Ok(found))) = done {
+                addrs.extend(found.filter(SocketAddr::is_ipv4).take(4));
             }
-        };
-        let _ = tokio::time::timeout(RESOLVE_TIMEOUT, resolve).await;
+        }
+        // A client with no router would find nothing for as long as it is kept: refuse it, so the
+        // caller asks again later (DNS or a VPN may not be up yet).
+        if addrs.is_empty() {
+            return Err(Error::Unavailable(
+                "DHT: no bootstrap router could be resolved (check DNS and the network)".into(),
+            ));
+        }
         Self::with_bootstrap(addrs).await
     }
 

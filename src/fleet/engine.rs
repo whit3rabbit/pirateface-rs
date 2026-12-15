@@ -78,6 +78,8 @@ pub trait Engine {
 pub(super) struct Open {
     pub handle: Arc<ManagedTorrent>,
     pub meta: Arc<TorrentMeta>,
+    /// The folder the torrent writes, relative to the Smart Seeding directory.
+    pub folder: String,
 }
 
 pub struct LiveEngine {
@@ -204,17 +206,30 @@ impl LiveEngine {
         Ok(meta)
     }
 
-    /// The torrent in the session with exactly `wanted` selected, added on first use.
+    /// The folder a torrent writes, relative to the Smart Seeding directory: where its held files
+    /// already are (a manifest written before per-torrent folders names `<name>`), else
+    /// `<v1 infohash>/<name>`. Listings of one name (same-named repos, revisions packed apart) then never
+    /// write each other's files (upstream #400); `info.name` stays as the packing standard defines it.
+    pub(super) fn folder(meta: &TorrentMeta, infohash: &str, held: &[HeldFile]) -> String {
+        held.iter().find(|e| e.infohash == infohash).map_or_else(
+            || format!("{}/{}", meta.info_hash_v1, meta.name),
+            |e| e.torrent_name.clone(),
+        )
+    }
+
+    /// The torrent in the session with exactly `wanted` selected, added on first use under `folder`.
+    /// Returns the folder it actually writes: an open torrent keeps the one it was added with.
     pub(super) async fn open_with(
         &self,
         infohash: &str,
         meta: &Arc<TorrentMeta>,
+        folder: &str,
         wanted: &HashSet<usize>,
-    ) -> Result<Arc<ManagedTorrent>> {
+    ) -> Result<(Arc<ManagedTorrent>, String)> {
         let swarm = self.swarm().await?;
         let existing = self.open.lock().ok().and_then(|o| o.get(infohash).cloned());
-        let handle = match existing {
-            Some(o) => o.handle,
+        let (handle, folder) = match existing {
+            Some(o) => (o.handle, o.folder),
             None => {
                 let mut trackers = Vec::new();
                 for t in meta.trackers.iter().map(String::as_str).chain(TRACKERS) {
@@ -228,8 +243,9 @@ impl LiveEngine {
                     only_files: Some(only),
                     overwrite: true,
                     output_folder: Some(
-                        self.fleet_dir
-                            .join(&meta.name)
+                        folder
+                            .split('/')
+                            .fold(self.fleet_dir.clone(), |p, part| p.join(part))
                             .to_string_lossy()
                             .into_owned(),
                     ),
@@ -249,19 +265,26 @@ impl LiveEngine {
                         return Err(engine("the engine did not start the torrent"));
                     }
                 };
+                let mut folder = folder.to_owned();
                 if let Ok(mut o) = self.open.lock() {
+                    // Already managed under its other hash (v1 and v2 of one torrent): it writes
+                    // where it was first added.
+                    if let Some(other) = o.values().find(|x| Arc::ptr_eq(&x.handle, &handle)) {
+                        folder = other.folder.clone();
+                    }
                     o.insert(
                         infohash.to_owned(),
                         Open {
                             handle: handle.clone(),
                             meta: meta.clone(),
+                            folder: folder.clone(),
                         },
                     );
                 }
                 if fresh {
-                    return Ok(handle);
+                    return Ok((handle, folder));
                 }
-                handle
+                (handle, folder)
             }
         };
         // librqbit refuses a new file selection while the torrent is still initializing.
@@ -271,7 +294,7 @@ impl LiveEngine {
             .update_only_files(&handle, wanted)
             .await
             .map_err(engine)?;
-        Ok(handle)
+        Ok((handle, folder))
     }
 
     /// Drop a torrent from the session, keeping its files. Every plan infohash that names it (a v1 and
@@ -283,7 +306,19 @@ impl LiveEngine {
                 .open
                 .lock()
                 .map_err(|_| Error::Other("the session state is poisoned".into()))?;
-            let Some(gone) = o.remove(infohash) else {
+            // The plan may name the torrent by the hash it was not opened under (its v1, opened as
+            // v2): then it is found by its own hashes, or it would go on serving the evicted file.
+            let key = open_key(
+                o.iter().map(|(k, x)| {
+                    (
+                        k.as_str(),
+                        x.meta.info_hash_v1.as_str(),
+                        x.meta.info_hash_v2.as_deref(),
+                    )
+                }),
+                infohash,
+            );
+            let Some(gone) = key.and_then(|k| o.remove(&k)) else {
                 return Ok(());
             };
             o.retain(|_, x| !Arc::ptr_eq(&x.handle, &gone.handle));
@@ -336,3 +371,23 @@ impl Engine for LiveEngine {
 pub(super) fn tag(line: impl std::fmt::Display) -> String {
     format!("{TAG} {line}")
 }
+
+/// The `open` key of the torrent `infohash` names: the key itself, else the torrent whose v1 or v2
+/// hash it is.
+fn open_key<'a>(
+    open: impl Iterator<Item = (&'a str, &'a str, Option<&'a str>)> + Clone,
+    infohash: &str,
+) -> Option<String> {
+    let is = |h: &str| h.eq_ignore_ascii_case(infohash);
+    open.clone()
+        .find(|(k, _, _)| *k == infohash)
+        .or_else(|| {
+            open.clone()
+                .find(|(_, v1, v2)| is(v1) || v2.is_some_and(is))
+        })
+        .map(|(k, _, _)| k.to_owned())
+}
+
+#[cfg(test)]
+#[path = "engine_tests.rs"]
+mod tests;

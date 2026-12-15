@@ -14,6 +14,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
+use librqbit::api::TorrentIdOrHash;
 use librqbit::limits::LimitsConfig;
 use librqbit::{
     AddTorrent, AddTorrentOptions, ListenerOptions, ManagedTorrent, Session, SessionOptions,
@@ -104,6 +105,17 @@ impl Swarm {
         cancel: &CancellationToken,
     ) -> Result<PathBuf> {
         let v1 = ctx.meta.info_hash_v1.clone();
+        // A new torrent's DHT lookup (up to 10 s) runs before the lock, so fetches of torrents
+        // already open never wait behind it, and a cancel stops it.
+        let known = self.open.lock().await.contains_key(&v1);
+        let peers = if known {
+            None
+        } else {
+            tokio::select! {
+                p = self.dht_peers(&v1) => p,
+                _ = cancel.cancelled() => return Err(Error::Cancelled),
+            }
+        };
         let mut open = self.open.lock().await;
         let handle = match open.get(&v1).map(|o| o.handle.clone()) {
             Some(handle) => {
@@ -135,7 +147,7 @@ impl Swarm {
                     overwrite: true,
                     output_folder: Some(self.folder(&v1).to_string_lossy().into_owned()),
                     trackers: Some(trackers),
-                    initial_peers: self.dht_peers(&v1).await,
+                    initial_peers: peers,
                     ..AddTorrentOptions::default()
                 };
                 let bytes = ctx.meta.info_only_torrent();
@@ -159,11 +171,31 @@ impl Swarm {
                 handle
             }
         };
-        wait::file_complete(&handle, file, stall, progress, cancel).await?;
+        if let Err(e) = wait::file_complete(&handle, file, stall, progress, cancel).await {
+            self.unwant(&v1, file.index).await;
+            return Err(e);
+        }
         Ok(file
             .path
             .split('/')
             .fold(self.folder(&v1), |p, part| p.join(part)))
+    }
+
+    /// After a stall or a cancel the caller moves on (to a web seed or Hugging Face): the engine stops
+    /// fetching the file, and a torrent no file is wanted from leaves the session (its files stay).
+    async fn unwant(&self, v1: &str, index: usize) {
+        let mut open = self.open.lock().await;
+        let Some(o) = open.get_mut(v1) else {
+            return;
+        };
+        o.wanted.remove(&index);
+        if !o.wanted.is_empty() {
+            let _ = self.session.update_only_files(&o.handle, &o.wanted).await;
+            return;
+        }
+        let id = o.handle.id();
+        open.remove(v1);
+        let _ = self.session.delete(TorrentIdOrHash::Id(id), false).await;
     }
 
     /// The default timeout for metadata from peers.

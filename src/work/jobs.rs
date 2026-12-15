@@ -175,9 +175,15 @@ pub async fn process_job(ctx: &Ctx, opts: &Opts, job: Job) -> WorkResult<Polled>
     )
     .await;
     if site::transient(status) {
+        // An answer with no error text still names its status, not "could not be reached".
+        let fallback = match status {
+            0 => "the site could not be reached".to_owned(),
+            s => format!("HTTP {s}"),
+        };
         return Err(WorkError::Unreachable(format!(
-            "could not submit the torrent: {}",
-            said(answer.as_ref(), "the site could not be reached")
+            "could not submit the torrent for {}: {}",
+            crate::util::text::printable(&job.repo_id),
+            said(answer.as_ref(), &fallback)
         )));
     }
     let a = answer.as_ref().and_then(|a| a.as_object());

@@ -15,6 +15,19 @@ version the Pirate Face site accepts (`/api/cli`).
 
 ### Fixed
 
+- `pf smart-seed`: listings of one name (same-named repos of different orgs, revisions packed apart)
+  no longer share a folder and overwrite each other's files. New torrents write `<v1 infohash>/<name>`
+  in the Smart Seeding directory; files already held stay where they are (upstream #400).
+- `pf smart-seed`: files already on disk are no longer recorded as partials when the engine's hash
+  check (one torrent at a time) outlasts the stall timer. The stall and rate limits start once the
+  check is done; the 12-hour deadline still counts it. The manifest is saved after each fetch, so a
+  restart mid-cycle keeps what earlier fetches placed (upstream #401).
+- `pf smart-seed`: after a restart, held files are seeded before the cycle's fetches instead of after
+  them, which could take hours (upstream #405).
+- `pf work`: a finished job whose submission fails for a reason worth retrying (the site cooling down,
+  an outage) keeps its lease through the pause, instead of losing it to the 10-minute lapse and the
+  hashed work with it. The message names the job and, when the site gave no error text, the HTTP
+  status (upstream #410).
 - `pf work` leaves out the paths `pf submit` leaves out (dotfiles such as `.gitattributes`, keys,
   partial downloads), so a rescue torrent no longer splits the swarm; a lease of only such files is
   given back (upstream 0.3.1).
@@ -37,6 +50,34 @@ version the Pirate Face site accepts (`/api/cli`).
   queue to the JS thread is bounded (256) instead of unlimited.
 - C: every `out` pointer is set to NULL when a call fails, instead of keeping the caller's old value.
   The header now spells out which strings to free and that they must not be modified.
+- Documentation: the 0.2.0 bindings docs wrongly said that
+  cancelling a Swift `Task` cancels the download: pass a `CancelToken` instead.
+- `pf seed REPO FOLDER` no longer removes a torrent qBittorrent already had when its add or recheck
+  fails, and no longer relinks the seed folder under a torrent a client is already seeding.
+- Seed folders: hard links pf made (Windows without Developer Mode) are now cleared like symlinks when
+  a recheck fails, so a client can't later write into the model file through them. Staging a folder
+  onto itself no longer deletes that folder's own links first.
+- `pf submit`/`pf seed` accept a Hugging Face snapshot whose blob links on to the cache-wide store
+  (huggingface_hub 1.32+), which was refused as "links outside the model folder".
+- `pf seed --upgrade` adds a replacement stopped and rechecks it; the old torrent is removed only
+  when the replacement fully matches the files on disk.
+- Smart Seeding: evicting one torrent keeps a file another held torrent (same name, other revision)
+  still seeds, and a torrent opened under its v2 hash leaves the session when the plan names its v1.
+- Ctrl-C during a `pf seed` recheck removes the stopped torrent pf added and clears its links, instead
+  of leaving it in the client pointing at links to model files. A second Ctrl-C quits without waiting.
+- Web seeds may redirect only within their own origin, never to another host.
+- qBittorrent: every session cookie from the login is kept (newer builds name it after the port),
+  and a lapsed session is renewed once. A recheck is not read as finished until the client showed
+  a check or 10 seconds passed, so good files are no longer removed as incomplete.
+- Swarm: after a stalled or cancelled fetch, the engine stops fetching that file; the DHT lookup for
+  a new torrent no longer holds up fetches of torrents already open.
+- DHT: when no bootstrap router resolves, the client reports it and is created again on the next
+  use, instead of silently finding nothing for the whole run. `pf keep publish` retries each round.
+- The index mirror deletes shards the current build no longer lists.
+- A timeout environment variable too large for a duration (`PF_STALL_TIMEOUT=1e20`) is refused
+  instead of crashing.
+- Swift, Kotlin, Python: an exception thrown by an `EventListener` no longer panics inside Rust and
+  aborts the download; it is dropped. `onEvent` is now declared as throwing `ListenerError`.
 
 ## [0.2.0] - 2026-12-14
 
@@ -103,6 +144,9 @@ binaries are `pf` and `pirateface`.
 - `pf origin`: where local files came from, via the site's trust API or an offline
   `trust-index.jsonl.gz` (`--index`).
 - `pf dedupe`: find Hugging Face cache blobs duplicated in the shared store; `--apply` hardlinks them.
+  Unix only.
+- Cargo features `cli` and `torrent` (both default). Without `torrent`, downloads use the Pirate Face
+  web seed and Hugging Face only.
 - `pf seed --per-file` (the explicit form of the default), matching the Python flag.
 - Every command and flag of the Python client now exists; README lists the deliberate differences.
 - Commit ids from Hugging Face, the site's listing or a hub-cache ref file must be 40 hex characters
@@ -149,4 +193,5 @@ binaries are `pf` and `pirateface`.
 
 Development version, never published.
 
+[Unreleased]: https://github.com/whit3rabbit/pirateface-rs/compare/v0.2.0...HEAD
 [0.2.0]: https://github.com/whit3rabbit/pirateface-rs/releases/tag/v0.2.0

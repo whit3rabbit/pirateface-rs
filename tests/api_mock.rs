@@ -172,3 +172,43 @@ async fn restore_refused_key_with_odd_body_is_auth_failed() {
     let got = send(&site, "pfct_x", b"d4:infod4:name1:aee".to_vec()).await;
     assert!(matches!(got, Ok(Outcome::AuthFailed(_))), "{got:?}");
 }
+
+/// A web seed may redirect within its own origin, never to another host: the second server is never
+/// contacted.
+#[tokio::test]
+async fn web_seed_redirects_stay_on_their_origin() {
+    let (seed, other) = (MockServer::start().await, MockServer::start().await);
+    Mock::given(path("/away"))
+        .respond_with(
+            ResponseTemplate::new(302).insert_header("location", format!("{}/x", other.uri())),
+        )
+        .mount(&seed)
+        .await;
+    Mock::given(path("/near"))
+        .respond_with(ResponseTemplate::new(302).insert_header("location", "/x"))
+        .mount(&seed)
+        .await;
+    Mock::given(path("/x"))
+        .respond_with(ResponseTemplate::new(200).set_body_string("ok"))
+        .mount(&seed)
+        .await;
+    Mock::given(path("/x"))
+        .respond_with(ResponseTemplate::new(200))
+        .expect(0)
+        .mount(&other)
+        .await;
+    let client = pirateface::net::webseed_client().unwrap();
+    assert!(
+        client
+            .get(format!("{}/away", seed.uri()))
+            .send()
+            .await
+            .is_err()
+    );
+    let near = client
+        .get(format!("{}/near", seed.uri()))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(near.text().await.unwrap(), "ok");
+}

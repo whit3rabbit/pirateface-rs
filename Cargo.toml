@@ -80,6 +80,24 @@ rpassword = { version = "7.5", optional = true }
 [dev-dependencies]
 wiremock = "0.6"
 tokio = { version = "1.54", features = ["macros", "rt-multi-thread"] }
+# Speed baselines (benches/). No plots or HTML, to keep the dev tree small.
+criterion = { version = "0.8", default-features = false, features = ["cargo_bench_support"] }
+
+[[bench]]
+name = "hashing"
+harness = false
+
+[[bench]]
+name = "parsing"
+harness = false
+
+[[bench]]
+name = "io"
+harness = false
+
+[[bench]]
+name = "latency"
+harness = false
 
 [lints.rust]
 unsafe_code = "forbid"

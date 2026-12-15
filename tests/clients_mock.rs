@@ -168,6 +168,132 @@ async fn qbittorrent_adds_a_torrent_as_multipart() {
     assert_eq!(ids, ["x1"]);
 }
 
+/// Newer builds name the session cookie after the port; a session that lapses is renewed once.
+#[tokio::test]
+async fn qbittorrent_keeps_a_port_named_cookie_and_logs_in_again() {
+    let server = MockServer::start().await;
+    Mock::given(path("/api/v2/auth/login"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("set-cookie", "QBT_SID_8080=fresh; HttpOnly; path=/")
+                .set_body_string("Ok."),
+        )
+        .expect(2)
+        .mount(&server)
+        .await;
+    Mock::given(path("/api/v2/app/version"))
+        .and(header("cookie", "QBT_SID_8080=fresh"))
+        .respond_with(ResponseTemplate::new(200).set_body_string("v5.1.0"))
+        .mount(&server)
+        .await;
+    // The session lapses once: the first listing is forbidden.
+    Mock::given(path("/api/v2/torrents/info"))
+        .respond_with(ResponseTemplate::new(403))
+        .up_to_n_times(1)
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    Mock::given(path("/api/v2/torrents/info"))
+        .and(header("cookie", "QBT_SID_8080=fresh"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
+        .mount(&server)
+        .await;
+    let q = QBittorrent::connect_to(server.uri(), Some("u".into()), "p")
+        .await
+        .unwrap();
+    assert!(q.torrents().await.unwrap().is_empty());
+}
+
+/// The first poll after the recheck request can still show the state from before it: that is not the
+/// recheck's answer.
+#[tokio::test]
+async fn qbittorrent_recheck_waits_for_the_check_to_start() {
+    let server = qbittorrent().await;
+    let v1 = "ef".repeat(20);
+    let row = |state: &str, left: u64| {
+        json!([{"hash": v1, "infohash_v1": v1, "infohash_v2": "", "name": "m", "save_path": "/s",
+                "state": state, "progress": if left == 0 { 1.0 } else { 0.0 }, "amount_left": left}])
+    };
+    let info = |body: serde_json::Value, times: u64, priority: u8| {
+        Mock::given(path("/api/v2/torrents/info"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(body))
+            .up_to_n_times(times)
+            .with_priority(priority)
+    };
+    // Not there before the add; then stopped (before the recheck began), checking, complete.
+    info(json!([]), 1, 1).mount(&server).await;
+    info(row("stoppedDL", 5), 2, 2).mount(&server).await;
+    info(row("checkingDL", 5), 1, 3).mount(&server).await;
+    info(row("stoppedUP", 0), 100, 4).mount(&server).await;
+    for p in [
+        "/api/v2/torrents/add",
+        "/api/v2/torrents/recheck",
+        "/api/v2/torrents/start",
+    ] {
+        Mock::given(path(p))
+            .respond_with(ResponseTemplate::new(200).set_body_string("Ok."))
+            .with_priority(1)
+            .mount(&server)
+            .await;
+    }
+    Mock::given(path("/api/v2/torrents/delete"))
+        .respond_with(ResponseTemplate::new(200))
+        .expect(0)
+        .mount(&server)
+        .await;
+    let q = QBittorrent::connect_to(server.uri(), Some("u".into()), "p")
+        .await
+        .unwrap();
+    let status = q
+        .add_paused_and_recheck(
+            b"d4:infod4:name1:aee",
+            "/seeds/files",
+            &v1,
+            std::time::Duration::from_secs(30),
+        )
+        .await
+        .unwrap();
+    assert_eq!(status, pirateface::clients::Recheck::Seeding);
+}
+
+#[tokio::test]
+async fn qbittorrent_recheck_never_removes_a_torrent_it_already_had() {
+    let server = qbittorrent().await;
+    let v1 = "cd".repeat(20);
+    Mock::given(path("/api/v2/torrents/info"))
+        .and(header("cookie", "SID=s3cret"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([
+            {"hash": v1, "infohash_v1": v1, "infohash_v2": "", "name": "m", "save_path": "/s",
+             "state": "uploading", "progress": 1.0, "amount_left": 0}
+        ])))
+        .mount(&server)
+        .await;
+    // qBittorrent 5 answers 409 when it already has the torrent.
+    Mock::given(path("/api/v2/torrents/add"))
+        .respond_with(ResponseTemplate::new(409))
+        .mount(&server)
+        .await;
+    Mock::given(path("/api/v2/torrents/delete"))
+        .respond_with(ResponseTemplate::new(200))
+        .expect(0)
+        .mount(&server)
+        .await;
+    let q = QBittorrent::connect_to(server.uri(), Some("u".into()), "p")
+        .await
+        .unwrap();
+    let err = q
+        .add_paused_and_recheck(
+            b"d4:infod4:name1:aee",
+            "/seeds/files",
+            &v1,
+            std::time::Duration::from_secs(1),
+        )
+        .await
+        .err()
+        .unwrap();
+    assert!(matches!(err, pirateface::Error::Refused(_)), "{err}");
+}
+
 #[cfg(unix)]
 #[tokio::test]
 async fn spill_checks_the_version_and_normalises_progress() {

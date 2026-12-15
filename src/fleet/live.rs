@@ -61,8 +61,9 @@ impl LiveEngine {
         let keep = Self::held_indices(&meta, &model.infohash, held);
         let mut wanted = keep.clone();
         wanted.extend(pairs.iter().map(|(_, tf)| tf.index));
-        let handle = self
-            .open_with(&model.infohash, &meta, &wanted)
+        let folder = Self::folder(&meta, &model.infohash, held);
+        let (handle, folder) = self
+            .open_with(&model.infohash, &meta, &folder, &wanted)
             .await
             .map_err(|e| FetchError::new(format!("{repo}: {e}")))?;
         let total: u64 = pairs.iter().map(|(_, tf)| tf.size).sum();
@@ -100,7 +101,7 @@ impl LiveEngine {
                     size: total,
                 }));
                 Ok(Fetched {
-                    torrent_name: name,
+                    torrent_name: folder,
                     placed: pairs.into_iter().map(|(f, _)| f).collect(),
                 })
             }
@@ -112,8 +113,8 @@ impl LiveEngine {
                     pairs.iter().partition(|(_, tf)| have(tf) >= tf.size);
                 let mut partials = Vec::new();
                 for (file, _) in &rest {
-                    let mut on_disk = self.fleet_dir.join(&name);
-                    on_disk.extend(file.path.split('/'));
+                    let mut on_disk = self.fleet_dir.clone();
+                    on_disk.extend(folder.split('/').chain(file.path.split('/')));
                     let size = std::fs::metadata(&on_disk).map(|m| m.len()).unwrap_or(0);
                     if size > 0 {
                         partials.push((file.clone(), i64::try_from(size).unwrap_or(i64::MAX)));
@@ -146,7 +147,7 @@ impl LiveEngine {
                         placed.len(),
                         pairs.len()
                     ),
-                    torrent_name: Some(name),
+                    torrent_name: Some(folder),
                     placed: placed.into_iter().map(|(f, _)| f.clone()).collect(),
                     partials,
                 })
@@ -183,7 +184,8 @@ impl LiveEngine {
             if wanted.is_empty() {
                 continue;
             }
-            if let Err(e) = self.open_with(infohash, &meta, &wanted).await {
+            let folder = Self::folder(&meta, infohash, held);
+            if let Err(e) = self.open_with(infohash, &meta, &folder, &wanted).await {
                 failures.push(format!("{repo}: {e}"));
             }
         }

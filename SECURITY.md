@@ -23,7 +23,7 @@ web-seed data, magnet-index shards) and writes to your disk. Examples of what to
 - A crash, hang or memory blowup caused by remote input.
 - A way to make `pf` seed or submit a gated or private model.
 
-Bugs in Pirate Face itself (the site) or in the Python client belong to
-https://github.com/pirateface/pirateface_cli.
+Problems with the Pirate Face site itself belong to the Pirate Face project (https://pirateface.co),
+and bugs in the Python client to https://github.com/pirateface/pirateface_cli.
 
 The rules the code is built to keep are listed under "Security invariants" in [AGENTS.md](AGENTS.md).

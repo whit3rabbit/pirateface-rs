@@ -71,7 +71,8 @@ let out = try await pf.download(request: DownloadRequest(repo: "Qwen/Qwen3-0.6B"
 print(out.root)  // the snapshot folder in the Hugging Face cache
 ```
 
-Cancelling the Swift `Task` cancels the download; so does a `CancelToken` passed as `cancel:`.
+Cancel with a `CancelToken` passed as `cancel:`. Cancelling the Swift `Task` does **not** stop the
+download: the generated Swift has no cancellation handler, so it runs to the end.
 
 ## Python
 

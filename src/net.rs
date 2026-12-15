@@ -2,7 +2,8 @@
 //! - the Pirate Face API never follows a redirect, so an API key is never carried to another host;
 //! - Hugging Face follows redirects to its CDN; reqwest drops `Authorization` when a redirect leaves the
 //!   origin host, and the token is only attached to requests for the configured HF host;
-//! - web seeds carry no credentials, so they may follow redirects (their bytes are verified anyway).
+//! - web seeds carry no credentials and their bytes are verified, but a redirect may not leave the
+//!   seed's own origin.
 
 use std::time::Duration;
 
@@ -37,8 +38,23 @@ pub fn local_client() -> Result<Client> {
         .build()?)
 }
 
+/// Web seeds are limited to pirateface.co or the PF_API host (checked on the first URL), so a redirect
+/// may only stay on the origin it started from: a seed can't send pf to another host or the LAN.
 pub fn webseed_client() -> Result<Client> {
-    Ok(builder().redirect(Policy::limited(10)).build()?)
+    let policy = Policy::custom(|attempt| {
+        let stays = attempt
+            .previous()
+            .first()
+            .is_some_and(|first| same_origin(attempt.url(), first));
+        if attempt.previous().len() > 10 {
+            attempt.error("too many redirects")
+        } else if stays {
+            attempt.follow()
+        } else {
+            attempt.error("web seed redirected to another host")
+        }
+    });
+    Ok(builder().redirect(policy).build()?)
 }
 
 /// A status worth asking again after a pause: timeout, rate limiting, an unfollowed 3xx, or a server error.

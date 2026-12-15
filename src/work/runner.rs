@@ -3,7 +3,7 @@
 use super::errors::WorkError;
 use super::job::Job;
 use super::jobs::{Polled, resume_once, work_once};
-use super::{Ctx, Opts, Sleeper, state};
+use super::{Ctx, Opts, Sleeper, site, state};
 use crate::error::{Error, Result};
 
 /// The first pause after a failed poll or job; doubles to the cap.
@@ -70,6 +70,18 @@ impl Outcome {
     }
 }
 
+/// Renew a saved lease before a pause, best effort: unanswered, the resume renews or drops it.
+async fn keep_lease(ctx: &Ctx, lease_id: &str) {
+    let _ = site::renew(
+        &ctx.site,
+        &ctx.key,
+        lease_id,
+        None,
+        ctx.lane.name.as_deref(),
+    )
+    .await;
+}
+
 /// A message that ends the run (the CLI prints it after "error: " and exits 1).
 fn fatal(message: String) -> Error {
     Error::Refused(message)
@@ -105,7 +117,19 @@ async fn step(ctx: &Ctx, opts: &Opts, pending: Option<Job>, backoff: Backoff) ->
             if opts.once {
                 return Err(fatal(e.to_string()));
             }
-            let msg = format!("error: {e}. Checking again in {} s.", backoff.0);
+            let mut msg = format!("error: {e}. Checking again in {} s.", backoff.0);
+            // The heartbeat stops once the proofs are in, so a slow failed submission (up to 330 s)
+            // plus the pause (up to 300 s) can pass the site's 10-minute lapse and lose a finished,
+            // hashed job (upstream #410). Renew once now, best effort; resuming renews again. An
+            // oversized lease is left to lapse, as it is everywhere else.
+            if let (WorkError::Unreachable(_), Some(job)) = (&e, &pending) {
+                keep_lease(ctx, &job.lease_id).await;
+                msg = format!(
+                    "error: {e}. Keeping the lease for {}; trying again in {} s.",
+                    crate::util::text::printable(&job.repo_id),
+                    backoff.0
+                );
+            }
             return Ok(Outcome::retry(pending, backoff.escalate()).say(msg, true, Some(backoff.0)));
         }
         // A local failure: the lease is already released and the checkpoint kept.

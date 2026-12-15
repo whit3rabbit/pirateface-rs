@@ -16,7 +16,7 @@ use super::Seeder;
 use super::per_file::{Counts, NEEDS_V2};
 use super::report::{layer_block, print_capped};
 use crate::api::TorrentStatus;
-use crate::clients::{self, Client, Entry};
+use crate::clients::{self, Client, Entry, Recheck};
 use crate::error::{Error, Result};
 use crate::torrent::TorrentMeta;
 use crate::torrent::hybrid::{self, Options};
@@ -260,6 +260,7 @@ impl Seeder<'_> {
             match self.switch(&client, &t, &status, &trackers).await {
                 Ok(true) => switched += 1,
                 Ok(false) => skipped += 1,
+                Err(Error::Cancelled) => return Err(Error::Cancelled),
                 Err(e) => {
                     println!(
                         "    Skipped {}: {}",
@@ -295,11 +296,9 @@ impl Seeder<'_> {
                 .site()
                 .torrent_bytes(&format!("/api/torrents/{new}.torrent"))
                 .await?;
-            let same_name = data
-                .as_deref()
-                .and_then(|d| TorrentMeta::parse(d).ok())
-                .is_some_and(|m| m.name == t.name);
-            let Some(data) = data.filter(|_| same_name) else {
+            let meta = data.as_deref().and_then(|d| TorrentMeta::parse(d).ok());
+            let same_name = meta.as_ref().is_some_and(|m| m.name == t.name);
+            let (Some(data), Some(meta)) = (data.filter(|_| same_name), meta) else {
                 // Another name would download everything again.
                 let repo = status.repo.as_deref().unwrap_or_default();
                 println!(
@@ -310,12 +309,24 @@ impl Seeder<'_> {
                 );
                 return Ok(false);
             };
-            client
-                .add(
+            // The old torrent's folder may hold links into the model cache: the replacement is added
+            // stopped and rechecked, and only a complete match seeds. Anything else is removed again,
+            // so a client never downloads into those links.
+            let status = client
+                .recheck_until(
                     &super::package::with_trackers(&data, trackers)?,
                     &t.save_path,
+                    &meta.info_hash_v1,
+                    self.dl.cancel_token(),
                 )
                 .await?;
+            if status == Recheck::Incomplete {
+                println!(
+                    "    Skipped {}: its replacement does not match the files on disk; kept the old torrent",
+                    printable(&t.name)
+                );
+                return Ok(false);
+            }
         }
         client.remove(&t.hash).await?;
         Ok(true)

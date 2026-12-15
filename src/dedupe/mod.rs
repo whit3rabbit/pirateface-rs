@@ -73,7 +73,7 @@ pub struct Scan {
     pub per_repo_bytes: u64,
     pub dups: Vec<Dup>,
     pub groups: Vec<Group>,
-    /// Paths that could not be listed, stat'd or read, as "<where>: <error>".
+    /// Paths that could not be listed, stat'd or read, as `<where>: <error>`.
     pub errors: Vec<String>,
     /// digest -> shared store path. Private so a `Scan` only comes from `scan`.
     #[cfg_attr(not(unix), allow(dead_code))]

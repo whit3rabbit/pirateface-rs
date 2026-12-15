@@ -27,12 +27,12 @@ clients).
 
 | Variable | Default | Effect | Read by |
 | --- | --- | --- | --- |
-| `PF_CACHE` | `~/.cache/pirateface` | pf's own cache: swarm data, `.torrent` files, the magnet index (`index/shards/`), the DHT state. | Config |
+| `PF_CACHE` | `~/.cache/pirateface` | pf's own cache: swarm data (`swarm/`), `.torrent` files (`torrents/`), the magnet index (`index/`), and `pf smart-seed`'s folder (`fleet/`, unless `--dir` is given). | Config |
 | `PIRATEFACE_SEEDS` | `~/pirateface-seeds` | Links and `.torrent` files that `pf seed` hands to the torrent client. | Config |
 | `HF_HUB_CACHE` | `$HF_HOME/hub` | Hugging Face hub cache: where downloads land, what `pf seed --hf-cache`, `--from-cache` and `pf dedupe` read. | Config |
 | `HUGGINGFACE_HUB_CACHE` | | Older name for `HF_HUB_CACHE`, used when that is unset. | Config |
 | `HF_HOME` | `~/.cache/huggingface` | Root for the hub cache and the token file. | Config |
-| `OLLAMA_MODELS` | detected store | Ollama model store for `pf seed --from-cache`. Default: `~/.ollama/models`; on Linux `/usr/share/ollama/.ollama/models` is tried first. A leading `~` is expanded. | `seed --from-cache` |
+| `OLLAMA_MODELS` | detected store | Ollama model store for `pf seed --from-cache`. Unset: the first of `/usr/share/ollama/.ollama/models` (Linux only) and `~/.ollama/models` that holds a store, else the first that exists. A leading `~` is expanded. | `seed --from-cache` |
 
 ## Hugging Face
 
@@ -65,7 +65,7 @@ settings (`HF_HUB_OFFLINE`, `HF_HUB_DISABLE_*`, `HF_XET_*` and so on) are not re
 | --- | --- | --- | --- |
 | `PF_NO_UPLOAD` | off | Share nothing while downloading. Same as `--no-upload`. Cannot be combined with `PF_MAX_UPLOAD_RATE`. | Config |
 | `PF_MAX_UPLOAD_RATE` | unlimited | Upload cap in decimal MB/s (`5` = 5 MB/s), 1 byte/s to 2147 MB/s. Same rules as `--max-upload-rate`. | Config |
-| `PF_NO_DHT` | off | No DHT: peers come from trackers and web seeds only. Same as `--no-dht`. `pf keep` asks no node and answers at once. | Config |
+| `PF_NO_DHT` | off | No DHT: peers come from trackers and web seeds only. Same as `--no-dht`. `pf keep` asks no node and reports `not stored` each round; without `--once` it keeps looping. | Config |
 | `PF_LISTEN` | `[::]:0` | Where the swarm listens, in libtorrent's `ip:port[,ip:port...]` form. Wins over `PF_NO_INCOMING`. See below. | Config |
 | `PF_NO_INCOMING` | off | Listen on loopback only (`127.0.0.1:0`), so no peer can connect in. Also turns the swarm's DHT off. | Config |
 

@@ -3,6 +3,7 @@
 //! missing or failing endpoint ends the command with a clean error), while a running node backs off on
 //! failures, keeps every file it holds and deletes nothing when a fetch fails.
 
+use std::collections::HashSet;
 use std::convert::Infallible;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -90,7 +91,8 @@ fn out(sink: &Sink, line: String) {
 }
 
 /// One plan applied: prune entries whose files are gone, evict only what frees space for named
-/// higher-priority files, fetch the missing files, record what was placed, and save the manifest.
+/// higher-priority files, seed what is held, fetch the missing files, record what was placed, and save
+/// the manifest after each fetch.
 pub async fn apply_once<E: Engine>(
     engine: &E,
     budget: u64,
@@ -104,8 +106,14 @@ pub async fn apply_once<E: Engine>(
     for entry in &decision.evictions {
         evict(engine, entry, held, sink).await?;
     }
+    // Held torrents join the session before any fetch: after a restart the node seeds what it holds
+    // at once, not only after a cycle of fetches that can last hours (upstream #405).
+    let mut told = HashSet::new();
+    seed_held(engine, held, sink, &mut told).await;
     for job in &decision.jobs {
         fetch(engine, &job.model, &job.files, held, sink).await;
+        // A fetch can take hours: a restart must not lose what earlier ones placed (upstream #401).
+        held.save()?;
     }
     for s in &decision.skipped {
         out(
@@ -113,15 +121,22 @@ pub async fn apply_once<E: Engine>(
             tag(format!("skipped {} {}: {}", s.repo_id, s.path, s.reason)),
         );
     }
-    for why in engine.seed_held(&held.entries).await {
-        out(
-            sink,
-            tag(format!(
-                "{why}; its held files are kept, asking again later"
-            )),
-        );
-    }
+    // Again for torrents a failed fetch dropped from the session; a failure is reported once a cycle.
+    seed_held(engine, held, sink, &mut told).await;
     held.save()
+}
+
+async fn seed_held<E: Engine>(engine: &E, held: &Store, sink: &Sink, told: &mut HashSet<String>) {
+    for why in engine.seed_held(&held.entries).await {
+        if told.insert(why.clone()) {
+            out(
+                sink,
+                tag(format!(
+                    "{why}; its held files are kept, asking again later"
+                )),
+            );
+        }
+    }
 }
 
 /// Delete one held file the plan named for eviction: only files this command placed, only inside the
@@ -143,7 +158,15 @@ async fn evict<E: Engine>(
     if let Some(i) = held.entries.iter().position(|e| e == entry) {
         held.entries.remove(i);
     }
-    if store::remove(&held.fleet_dir, entry)? {
+    // Entries from before per-torrent folders: two torrents of one name (an old revision and its
+    // rebuild) wrote the same folder, so another held torrent can be seeding this very file. Then only
+    // this entry goes, the file stays.
+    let path = store::file_path(&held.fleet_dir, entry);
+    let shared = held
+        .entries
+        .iter()
+        .any(|e| e.infohash != entry.infohash && store::file_path(&held.fleet_dir, e) == path);
+    if !shared && store::remove(&held.fleet_dir, entry)? {
         out(
             sink,
             tag(format!(

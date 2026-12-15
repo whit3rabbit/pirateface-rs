@@ -269,6 +269,27 @@ async fn a_refused_submission_releases_and_clears() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_finished_job_keeps_its_lease_through_the_pause_after_a_failed_submission() {
+    let data = files();
+    let r = servers(&data).await;
+    r.site.script_leases(vec![(200, job("job", &data))]);
+    // Upstream #410: the site is cooling down, with no error text.
+    r.site.completes.lock().unwrap().push_back((503, json!({})));
+    let (sleep, paused) = sleeper(1);
+    assert!(r.go(r.opts(), sleep).await.is_err()); // the recording sleeper stops the loop
+    assert_eq!(*paused.lock().unwrap(), vec![30]);
+    let kinds = r.site.kinds();
+    let after: Vec<&str> = kinds
+        .iter()
+        .skip_while(|k| *k != "complete")
+        .map(String::as_str)
+        .collect();
+    // Renewed before the pause, and nothing given back: the hashed job is resumed, not redone.
+    assert_eq!(after, ["complete", "renew"]);
+    assert!(r.lane().lease_path().exists());
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn an_oversized_lease_is_refused_before_any_download() {
     let data = files();
     let r = servers(&data).await;

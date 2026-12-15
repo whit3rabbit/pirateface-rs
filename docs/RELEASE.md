@@ -18,7 +18,12 @@ V=X.Y.Z
 
 ## 2. Update the crate
 
-- `Cargo.toml`: set `version = "X.Y.Z"`. If the MSRV changes, set `rust-version` too.
+- `Cargo.toml`: set `version = "X.Y.Z"`. If the MSRV changes, set `rust-version` too, here and in every
+  `bindings/*/Cargo.toml`.
+- Bindings: set the same `version` in `bindings/{shared,uniffi,node,c}/Cargo.toml`,
+  `bindings/node/package.json` and `bindings/python/pyproject.toml`. Then, in `bindings/node`, run
+  `npm install --package-lock-only` and `npm run build:debug`, and commit `package-lock.json` and
+  `index.js` (the loader hardcodes the version, and CI fails if it is stale).
 - `Cargo.lock`: run `cargo check` so the lock file picks up the new version. The release workflow
   builds with `--locked`, so a stale lock file fails the publish.
 
@@ -38,7 +43,8 @@ st -n '0\.[0-9]+\.[0-9]+|0\.[0-9]+"|1\.100' README.md
 
 ## 4. Update CHANGELOG.md
 
-- Rename `## [X.Y.Z] - unreleased` to `## [X.Y.Z] - YYYY-MM-DD` (the release date).
+- Rename `## [Unreleased]` (or `## [X.Y.Z] - unreleased`) to `## [X.Y.Z] - YYYY-MM-DD` (the release
+  date).
 - Check that every change a user or library caller would notice has a line. Compare against the commits
   since the last tag: `git log --oneline vPREV..HEAD`.
 - Add the link reference at the bottom:
@@ -63,15 +69,22 @@ Everything from AGENTS.md "Commands", with warnings as errors like CI, plus the 
 export RUSTFLAGS="-D warnings"
 cargo fmt --all --check
 cargo clippy --all-targets --all-features --locked
+cargo clippy --workspace --all-targets --locked
 cargo test --all-features --locked
+cargo test --workspace --locked
 cargo check --no-default-features --locked
 cargo check --no-default-features --features blocking --locked
 scripts/check-lines.sh
 cargo deny check
 cargo +1.100 check --all-features
+cargo +1.100 check --workspace --all-targets
+cargo build --release --locked
+for cmd in download seed submit work smart-seed restore index find-model dedupe origin keep; do target/release/pf "$cmd" --help >/dev/null || echo "FAIL $cmd"; done
 cargo package --locked
 cargo publish --dry-run --locked
 ```
+
+The Swift, Python, Node and C binding checks are listed in AGENTS.md "Commands"; CI runs them too.
 
 `cargo package --list` shows what goes into the crate. Make sure no keys, `.env` files or scratch
 output are in it.
@@ -79,8 +92,8 @@ output are in it.
 ## 7. Commit and push
 
 Commit the version, README, CHANGELOG and any CI changes as one release commit, for example
-`Release X.Y.Z`. Push to `master` and wait for every CI job (lint, tests on all three OSes, msrv, deny,
-package) to pass. Do not tag a commit CI has not passed.
+`Release X.Y.Z`. Push to `master` and wait for every job in `ci.yml` (the bindings jobs included) to
+pass. Do not tag a commit CI has not passed.
 
 ## 8. Tag
 

@@ -91,7 +91,7 @@ impl Arrivals {
         Self::from_counts(stats.progress_bytes, fetched(stats), now)
     }
 
-    fn from_counts(progress: u64, fetched: Option<u64>, now: Instant) -> Self {
+    pub(crate) fn from_counts(progress: u64, fetched: Option<u64>, now: Instant) -> Self {
         Arrivals {
             last: (progress, fetched),
             changed: now,
@@ -105,7 +105,7 @@ impl Arrivals {
         self.see_counts(stats.progress_bytes, fetched(stats), now);
     }
 
-    fn see_counts(&mut self, progress: u64, fetched: Option<u64>, now: Instant) {
+    pub(crate) fn see_counts(&mut self, progress: u64, fetched: Option<u64>, now: Instant) {
         let grew = progress.saturating_sub(self.last.0);
         // Each live state counts from 0: after a poll that saw none, all of its count is new. A
         // smaller count means it was rebuilt between two polls. Not live: nothing arrived.

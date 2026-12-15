@@ -1,7 +1,8 @@
 //! Swift, Kotlin and Python bindings (UniFFI) over `pirateface_bindings_shared::Core`.
 //!
 //! Calls are async in every language; each runs on the client's own tokio runtime, so the host needs
-//! none. Cancelling the host task (Swift `Task.cancel`, a dropped Kotlin coroutine) cancels the call.
+//! none. Cancelling a Kotlin coroutine or Python task drops the call. Swift `Task.cancel` does not
+//! reach Rust (the generated code has no handler): use a `CancelToken` there.
 
 mod types;
 
@@ -14,14 +15,32 @@ pub use types::*;
 uniffi::setup_scaffolding!();
 
 /// Receives download events, on a background thread. Keep it quick (hop to the main thread for UI).
+/// An exception it raises is dropped: the download goes on.
 #[uniffi::export(with_foreign)]
 pub trait EventListener: Send + Sync {
-    fn on_event(&self, event: Event);
+    fn on_event(&self, event: Event) -> Result<(), ListenerError>;
+}
+
+/// What a listener's exception becomes on the Rust side. Without a `Result`, UniFFI panics on a
+/// foreign exception, which would abort the download task the event came from.
+#[derive(Debug, Clone, thiserror::Error, uniffi::Error)]
+pub enum ListenerError {
+    #[error("{message}")]
+    Failed { message: String },
+}
+
+impl From<uniffi::UnexpectedUniFFICallbackError> for ListenerError {
+    fn from(e: uniffi::UnexpectedUniFFICallbackError) -> Self {
+        ListenerError::Failed { message: e.reason }
+    }
 }
 
 fn listener(l: Option<Arc<dyn EventListener>>) -> Option<Listener> {
     l.map(|l| {
-        Arc::new(move |e: pirateface_bindings_shared::EventData| l.on_event(e.into())) as Listener
+        Arc::new(move |e: pirateface_bindings_shared::EventData| {
+            // A listener's failure is the host's to report; it never stops the download.
+            let _ = l.on_event(e.into());
+        }) as Listener
     })
 }
 

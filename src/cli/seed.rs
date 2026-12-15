@@ -156,7 +156,7 @@ pub async fn run(mut args: Args) -> anyhow::Result<ExitCode> {
         );
     }
     let ask = for_flags(args.yes);
-    let dl = Downloader::new(Config::from_env()?)?;
+    let dl = Downloader::new(Config::from_env()?)?.with_cancel(super::CANCEL.clone());
     let mut seeder = Seeder::new(&dl, ask.as_ref());
     seeder.per_file = !args.no_per_file;
     match dispatch(args, &seeder).await {

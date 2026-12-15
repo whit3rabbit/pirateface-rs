@@ -7,6 +7,7 @@ pub mod from_cache;
 pub mod hf_cache;
 pub mod hub;
 mod index_add;
+mod links;
 pub mod package;
 pub mod per_file;
 mod post;
@@ -98,10 +99,12 @@ impl<'a> Seeder<'a> {
                 "qBittorrent is not reachable; pf cannot verify the linked files without it, so it will not seed them. Start qBittorrent (Web UI on) and rerun, or seed with an empty source.".into(),
             ));
         };
-        match qbt.add_paused_and_recheck(data, &save_dir.to_string_lossy(), v1).await {
+        let cancel = self.dl.cancel_token();
+        match qbt.recheck_until(data, &save_dir.to_string_lossy(), v1, cancel).await {
             Ok(Recheck::Seeding) => Ok(()),
+            Err(Error::Cancelled) => Err(Error::Cancelled),
             Ok(Recheck::Incomplete) => Err(Error::Refused("qBittorrent's recheck was below 100%; the torrent was removed and the links were cleared.".into())),
-            Err(_) => Err(Error::Refused("qBittorrent failed to verify the linked files; the torrent was removed and the links were cleared.".into())),
+            Err(e) => Err(Error::Refused(format!("qBittorrent failed to verify the linked files ({e}); the links were cleared."))),
         }
     }
 
@@ -157,9 +160,12 @@ impl<'a> Seeder<'a> {
         } else {
             save_dir.join(&name)
         };
+        // A client that already has it seeds from this folder: relinking or clearing the links now
+        // would pull its files out from under it, so the links stay as they are.
+        let already = src.is_some() && clients::any_has(&v1).await;
         let have = match src {
-            Some(s) => package::link_existing(s, &target, &paths)?,
-            None => 0,
+            Some(s) if !already => package::link_existing(s, &target, &paths)?,
+            _ => 0,
         };
         if have > 0
             && let Err(e) = self.recheck_linked(&data, &save_dir, &v1).await
@@ -175,10 +181,12 @@ impl<'a> Seeder<'a> {
         } else {
             "; the client downloads the rest"
         };
-        println!(
-            "==> {repo} is on Pirate Face. You have {have} of its {} files{rest}.",
-            paths.len()
-        );
+        if !already {
+            println!(
+                "==> {repo} is on Pirate Face. You have {have} of its {} files{rest}.",
+                paths.len()
+            );
+        }
         if v2.is_none() && !single && have > 0 && have < paths.len() {
             println!(
                 "    This listing is v1 only. Pieces that cross a file edge also hold the next file's bytes, so the client fetches those too and rewrites the edges of your files with the same bytes (your files stay intact). To seed only your files, rebuild it as a hybrid from a complete copy: pf seed --upgrade {repo}"

@@ -66,7 +66,7 @@ pub fn to_json(findings: &[Finding]) -> String {
     Json::Array(findings.iter().map(Finding::to_json).collect()).dumps_indent2()
 }
 
-/// The default output: "<path>  <origin label>" per file.
+/// The default output: `<path>  <origin label>` per file.
 pub fn to_lines(findings: &[Finding]) -> Vec<String> {
     findings
         .iter()

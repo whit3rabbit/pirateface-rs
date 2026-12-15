@@ -363,3 +363,35 @@ fn default_dir_is_fleet_under_the_cache() {
         PathBuf::from("here")
     );
 }
+
+/// Two torrents of one name (an old revision and its rebuild) can hold the same file. Evicting one
+/// must keep the file the other still seeds.
+#[tokio::test]
+async fn evicting_one_torrent_keeps_a_file_another_still_holds() {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = fake(dir.path(), &[]);
+    let (sink, _lines) = capture();
+    let mut held = Store::new(dir.path());
+    place(dir.path(), "t-o-m", "w", 40);
+    for infohash in ["h0", "h1"] {
+        held.entries.push(HeldFile {
+            path: "w".into(),
+            file_root: format!("root-{infohash}"),
+            infohash: infohash.into(),
+            repo_id: "o/m".into(),
+            torrent_name: "t-o-m".into(),
+            size_bytes: 40,
+            partial: false,
+        });
+    }
+    let next = plan(vec![model("o/x", "h2", vec![file("n", 50)])], &["h0/w"]);
+    apply_once(&engine, 100, &next, &mut held, &sink)
+        .await
+        .unwrap();
+    assert!(dir.path().join("t-o-m/w").exists(), "h1 still seeds it");
+    let hashes: Vec<_> = held.entries.iter().map(|e| e.infohash.as_str()).collect();
+    assert!(
+        !hashes.contains(&"h0") && hashes.contains(&"h1"),
+        "{hashes:?}"
+    );
+}

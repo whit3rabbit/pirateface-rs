@@ -22,9 +22,14 @@ pub(super) fn valid_hash(hash: &str) -> Result<&str> {
 pub struct QBittorrent {
     http: Client,
     base: String,
-    cookie: Option<String>,
+    /// The session cookies auth/login set, renewed when the session lapses.
+    cookie: std::sync::Mutex<Option<String>>,
+    /// QBT_USER and QBT_PASS, kept to log in again: the Web UI ends a session after an hour by
+    /// default, and a long hashing run outlives it.
+    login: Option<(String, String)>,
 }
 
+#[derive(Clone)]
 pub enum Body<'a> {
     None,
     Form(&'a [(&'a str, &'a str)]),
@@ -52,27 +57,14 @@ impl QBittorrent {
 
     /// Log in to the Web UI at `base` (no login when `user` is None).
     pub async fn connect_to(base: String, user: Option<String>, pass: &str) -> Result<Self> {
-        let mut q = QBittorrent {
+        let q = QBittorrent {
             http: crate::net::local_client()?,
             base,
-            cookie: None,
+            cookie: std::sync::Mutex::new(None),
+            login: user.map(|u| (u, pass.to_owned())),
         };
         // No login needed when "Bypass authentication for clients on localhost" is on.
-        if let Some(user) = user {
-            let resp = q
-                .request(
-                    "auth/login",
-                    Body::Form(&[("username", &user), ("password", pass)]),
-                )
-                .await?;
-            q.cookie = resp
-                .headers()
-                .get_all("set-cookie")
-                .iter()
-                .filter_map(|v| v.to_str().ok())
-                .find_map(|c| c.split(';').next().filter(|p| p.starts_with("SID=")))
-                .map(str::to_owned);
-        }
+        q.log_in().await?;
         // Whatever auth/login answers, a 403 on any API call means we are not let in.
         match q.call("app/version", Body::None).await {
             Err(Error::Refused(_)) => Err(Error::Refused(
@@ -80,6 +72,33 @@ impl QBittorrent {
             )),
             other => other.map(|_| q),
         }
+    }
+
+    /// Log in when there are credentials, keeping every cookie the answer sets: newer builds name the
+    /// session cookie after the port (`QBT_SID_<port>`), older ones `SID`.
+    async fn log_in(&self) -> Result<()> {
+        let Some((user, pass)) = &self.login else {
+            return Ok(());
+        };
+        let resp = self
+            .request(
+                "auth/login",
+                Body::Form(&[("username", user), ("password", pass)]),
+            )
+            .await?;
+        let pairs: Vec<&str> = resp
+            .headers()
+            .get_all("set-cookie")
+            .iter()
+            .filter_map(|v| v.to_str().ok())
+            .filter_map(|c| c.split(';').next().map(str::trim))
+            .filter(|p| p.contains('='))
+            .collect();
+        let cookie = (!pairs.is_empty()).then(|| pairs.join("; "));
+        if let Ok(mut c) = self.cookie.lock() {
+            *c = cookie;
+        }
+        Ok(())
     }
 
     async fn request(&self, path: &str, body: Body<'_>) -> Result<reqwest::Response> {
@@ -98,7 +117,8 @@ impl QBittorrent {
             Body::Multipart(b, ct) => self.http.post(&url).header("Content-Type", ct).body(b),
         };
         req = req.header("Referer", &self.base);
-        if let Some(c) = &self.cookie {
+        let cookie = self.cookie.lock().ok().and_then(|c| c.clone());
+        if let Some(c) = cookie {
             req = req.header("Cookie", c);
         }
         Ok(req.send().await?)
@@ -106,7 +126,15 @@ impl QBittorrent {
 
     /// The answer's text. 403 is `Refused`; 404 is `NotFound` (an endpoint an older build lacks).
     pub async fn call(&self, path: &str, body: Body<'_>) -> Result<Vec<u8>> {
-        let resp = self.request(path, body).await?;
+        let retry = self.login.as_ref().map(|_| body.clone());
+        let mut resp = self.request(path, body).await?;
+        // A lapsed session answers 403: log in again once and repeat the call.
+        if resp.status() == StatusCode::FORBIDDEN
+            && let Some(body) = retry
+        {
+            self.log_in().await?;
+            resp = self.request(path, body).await?;
+        }
         match resp.status() {
             StatusCode::FORBIDDEN => Err(Error::Refused(format!("qBittorrent: {path}: forbidden"))),
             StatusCode::NOT_FOUND => Err(Error::NotFound(format!("qBittorrent: {path}"))),
@@ -285,6 +313,13 @@ impl QBittorrent {
         v1: &str,
         timeout: Duration,
     ) -> Result<Recheck> {
+        // The cleanup below removes whatever answers to these ids, so it must only ever find the
+        // torrent this call added: a torrent the user already had is left alone.
+        if super::find(self.torrents().await?, &[v1]).is_some() {
+            return Err(Error::Refused(
+                "qBittorrent already has this torrent; pf left it as it is".into(),
+            ));
+        }
         let mut ids = vec![v1.to_owned()];
         let result = async {
             ids.extend(self.add(data, save_dir, true).await?);
@@ -303,7 +338,8 @@ impl QBittorrent {
             };
             self.call("torrents/recheck", Body::Form(&[("hashes", &hash)]))
                 .await?;
-            let deadline = Instant::now() + timeout;
+            let (start, deadline) = (Instant::now(), Instant::now() + timeout);
+            let mut checking = false;
             while Instant::now() < deadline {
                 let mut with = idr.clone();
                 with.push(&hash);
@@ -312,7 +348,11 @@ impl QBittorrent {
                         "qBittorrent removed the torrent during its recheck".into(),
                     ));
                 };
-                if !t.state.to_lowercase().contains("check") {
+                let now_checking = t.state.to_lowercase().contains("check");
+                checking |= now_checking;
+                // Right after the request the torrent may still show its state from before the
+                // recheck: that is no answer until a check was seen or the grace has passed.
+                if !now_checking && (checking || start.elapsed() >= super::RECHECK_GRACE) {
                     if t.amount_left == 0 && t.progress >= 1.0 {
                         self.start(&hash).await?;
                         return Ok(Recheck::Seeding);

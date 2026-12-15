@@ -87,21 +87,31 @@ async fn run_publish(a: PublishArgs) -> anyhow::Result<ExitCode> {
         entry.note = Some(note);
     }
     // PF_NO_DHT: no node is asked, so nothing is stored (the Python session times out to the same end).
-    let dht = if config.no_dht {
-        None
-    } else {
-        Some(Dht::new().await?)
-    };
+    let mut dht = None;
     loop {
-        let (seq, nodes) = match &dht {
-            Some(dht) => publish::round(dht, &repo, &signing, &entry).await?,
-            None => record::merge(&[], &repo, &entry).map(|_| (0, 0))?,
-        };
-        if nodes == 0 {
-            println!("{target}  not stored: no DHT node answered");
-        } else {
-            println!("{target}  seq {seq}  stored on {nodes} nodes");
+        // Made per round until it works: a DNS miss at start is asked again next round.
+        if !config.no_dht && dht.is_none() {
+            match Dht::new().await {
+                Ok(d) => dht = Some(d),
+                Err(e) => println!("{target}  not stored: {e}"),
+            }
         }
+        let stored = match &dht {
+            Some(dht) => Some(publish::round(dht, &repo, &signing, &entry).await?),
+            None if config.no_dht => Some(record::merge(&[], &repo, &entry).map(|_| (0, 0))?),
+            None => None,
+        };
+        let nodes = match stored {
+            Some((_, 0)) => {
+                println!("{target}  not stored: no DHT node answered");
+                0
+            }
+            Some((seq, nodes)) => {
+                println!("{target}  seq {seq}  stored on {nodes} nodes");
+                nodes
+            }
+            None => 0,
+        };
         if a.once {
             return Ok(if nodes > 0 {
                 ExitCode::SUCCESS

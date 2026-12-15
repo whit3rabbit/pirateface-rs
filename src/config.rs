@@ -102,7 +102,8 @@ fn env_secs(env: Env, name: &str, default: f64) -> Result<Duration> {
             .parse::<f64>()
             .ok()
             .filter(|s| s.is_finite() && *s >= 0.0)
-            .map(Duration::from_secs_f64)
+            // A finite value can still be too large for a Duration (from_secs_f64 would panic).
+            .and_then(|s| Duration::try_from_secs_f64(s).ok())
             .ok_or_else(|| Error::Invalid(format!("{name}: use a number of seconds (got {v:?})"))),
     }
 }

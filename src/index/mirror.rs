@@ -1,7 +1,7 @@
 //! The sync half of the cached index (shards fetched over the swarm into PF_CACHE/index/shards/), and
 //! the stand-ins a download uses while pirateface.co is down: a listing and a swarm context per repo.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -164,6 +164,30 @@ fn unchanged(path: &Path, size: u64, recorded: Option<&String>) -> Option<String
     (recorded.is_none() || recorded == Some(&digest)).then_some(digest)
 }
 
+/// The shard files in `dir` this build lists, sorted. One it no longer lists (merged or dropped) is
+/// deleted: `walk` would keep applying it, and the models it alone named would still resolve during an
+/// outage.
+fn prune(dir: &Path, listed: &HashSet<&str>) -> Result<Vec<String>> {
+    let mut names = Vec::new();
+    for entry in std::fs::read_dir(dir)
+        .map_err(|e| Error::io(dir, e))?
+        .flatten()
+    {
+        let n = entry.file_name().to_string_lossy().into_owned();
+        if shards::shard_date(&n).is_none() {
+            continue;
+        }
+        if listed.contains(n.as_str()) {
+            names.push(n);
+        } else {
+            let p = entry.path();
+            std::fs::remove_file(&p).map_err(|e| Error::io(&p, e))?;
+        }
+    }
+    names.sort();
+    Ok(names)
+}
+
 /// Mirror the index torrent's shards into the cache and return the newest build date. Removals sort
 /// before their shard, so a half-finished mirror never lists what a build dropped.
 pub async fn sync(dl: &Downloader) -> Result<Option<String>> {
@@ -198,13 +222,11 @@ pub async fn sync(dl: &Downloader) -> Result<Option<String>> {
         copy_with(&src, &dest, |_| {})?;
         state.digests.insert(name, sha256_file(&dest)?);
     }
-    let mut names: Vec<String> = std::fs::read_dir(&dir)
-        .map_err(|e| Error::io(&dir, e))?
-        .flatten()
-        .map(|e| e.file_name().to_string_lossy().into_owned())
-        .filter(|n| shards::shard_date(n).is_some())
+    let listed: HashSet<&str> = files
+        .iter()
+        .map(|(_, _, f)| f.path.rsplit('/').next().unwrap_or(&f.path))
         .collect();
-    names.sort();
+    let names = prune(&dir, &listed)?;
     state.digests.retain(|k, _| names.contains(k));
     state.build = shards::dates(&dir).pop();
     state.magnet = Some(magnet.to_uri());
@@ -216,4 +238,25 @@ pub async fn sync(dl: &Downloader) -> Result<Option<String>> {
     let json = serde_json::to_vec_pretty(&state).map_err(|e| Error::Other(e.to_string()))?;
     write_bytes(&super::state_path(config), &json, None)?;
     Ok(state.build)
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+
+    #[test]
+    fn shards_a_build_no_longer_lists_are_pruned() {
+        let t = tempfile::tempdir().unwrap();
+        for n in ["2026-01-01.txt", "2026-01-08.txt", "notes.md"] {
+            std::fs::write(t.path().join(n), b"x").unwrap();
+        }
+        let listed: HashSet<&str> = ["2026-01-08.txt"].into();
+        assert_eq!(prune(t.path(), &listed).unwrap(), ["2026-01-08.txt"]);
+        assert!(!t.path().join("2026-01-01.txt").exists());
+        assert!(
+            t.path().join("notes.md").exists(),
+            "not a shard: left alone"
+        );
+    }
 }

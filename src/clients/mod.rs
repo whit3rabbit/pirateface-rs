@@ -4,6 +4,7 @@
 mod entry;
 pub mod qbittorrent;
 mod qbt_trackers;
+mod recheck;
 #[cfg(unix)]
 pub mod spill;
 pub mod transmission;
@@ -15,6 +16,7 @@ use regex::Regex;
 
 pub use entry::{Entry, find};
 pub use qbittorrent::QBittorrent;
+pub use recheck::cleanup_pending;
 #[cfg(unix)]
 pub use spill::Spill;
 pub use transmission::Transmission;
@@ -43,6 +45,10 @@ pub struct Named {
     pub trackers: Vec<String>,
     pub paths: Vec<String>,
 }
+
+/// How long a client may take to start a recheck it was asked for. Until it shows one, its state is
+/// still the one from before, so it is not read as the recheck's result.
+pub(crate) const RECHECK_GRACE: Duration = Duration::from_secs(10);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Recheck {
@@ -338,6 +344,16 @@ pub async fn v2_client_or_fail() -> Result<Client> {
     v2_probe()
         .await?
         .ok_or_else(|| Error::Refused(format!("qBittorrent or spill is not reachable ({HELP})")))
+}
+
+/// Whether any running client already has this torrent. A client that does not answer counts as no.
+pub async fn any_has(v1: &str) -> bool {
+    for c in running().await {
+        if c.has(v1).await.unwrap_or(false) {
+            return true;
+        }
+    }
+    false
 }
 
 /// Add the torrent to the first client that answers (a v2 client first when `prefer_v2`). Returns what

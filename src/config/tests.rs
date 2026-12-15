@@ -169,7 +169,7 @@ fn timeouts_are_seconds() {
         "PF_STALL_TIMEOUT",
         "PF_ONLY_STALL_TIMEOUT",
     ] {
-        for bad in ["soon", "-1", "inf"] {
+        for bad in ["soon", "-1", "inf", "1e20"] {
             let e = error(&[(name, bad)]);
             assert!(
                 e.contains(name) && e.contains("seconds"),

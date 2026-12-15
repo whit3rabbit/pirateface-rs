@@ -20,6 +20,8 @@ pub enum Behavior {
     Forge,
     /// Answers with junk, then with a well-formed answer under the wrong transaction id.
     Garbage,
+    /// Answers every query but never acknowledges a put (a node that went away mid-publish).
+    DropPut,
 }
 
 #[derive(Default)]
@@ -110,6 +112,9 @@ fn answer(id: [u8; 20], behavior: Behavior, state: &Mutex<State>, msg: &Value) -
             }
         }
         "put" => {
+            if behavior == Behavior::DropPut {
+                return None;
+            }
             if a.get("token")?.as_bytes()? != token(&id) {
                 return Some(error(tid, 203, "bad token"));
             }

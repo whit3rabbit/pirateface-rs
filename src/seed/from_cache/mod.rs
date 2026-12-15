@@ -271,11 +271,14 @@ impl Seeder<'_> {
                 let key = crate::account::load_key(self.dl.config(), self.ask)?;
                 trackers = Some(self.dl.site().trackers(Some(&key)).await);
             }
-            if let Err(e) = self
+            match self
                 .seed_match(c, &client, trackers.as_deref().unwrap_or_default())
                 .await
             {
-                eprintln!("    Could not seed {}: {e}", c.repo);
+                Ok(()) => {}
+                // Ctrl-C: this match was cleaned up; the rest are not started.
+                Err(Error::Cancelled) => return Err(Error::Cancelled),
+                Err(e) => eprintln!("    Could not seed {}: {e}", c.repo),
             }
         }
         Ok(())
@@ -298,10 +301,15 @@ impl Seeder<'_> {
         let linked = async {
             package::clear_links(&dest);
             for (rel, src) in &c.files {
-                package::link(src, &dest.join(rel))?;
+                package::link_under(&dest, rel, src)?;
             }
             client
-                .add_paused_and_recheck(&data, &save_dir.to_string_lossy(), v1)
+                .recheck_until(
+                    &data,
+                    &save_dir.to_string_lossy(),
+                    v1,
+                    self.dl.cancel_token(),
+                )
                 .await
         };
         let status = match linked.await {

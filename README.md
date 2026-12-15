@@ -9,7 +9,7 @@ seeders over BitTorrent. Every file is checked against Hugging Face's fingerprin
 the fallback. Files land in the standard Hugging Face cache, so any tool that reads `HF_HUB_CACHE` will
 find them.
 
-The CLI has the same commands, flags, messages and exit codes as the Python client (`pf download` behaves
+The CLI follows the Python client's commands, flags, messages and exit codes (`pf download` behaves
 like `hf download`). Known differences are listed under [Differences from the Python client](#differences-from-the-python-client).
 
 ## Install
@@ -24,23 +24,25 @@ This installs two names for the same binary, `pf` and `pirateface`.
 
 ```bash
 pf download org/model                        # into the Hugging Face cache (--local-dir DIR for a folder)
-pf download magnet|infohash                  # raw target: the magnet's own trackers and web seeds (bare infohash: DHT only)
+pf download magnet|infohash                  # raw v1 target: the magnet's own trackers and web seeds (bare 40-hex: DHT only)
 pf download org/model --file config.json     # one file only, repeatable (--no-upload, --no-dht, --max-download-rate 20)
 pf seed org/model [FOLDER]                   # seed a model, submitting it after seeding if Pirate Face doesn't list it
-pf seed magnet|infohash FOLDER               # raw target; FOLDER required, no submit
+pf seed magnet|infohash FOLDER               # raw target; FOLDER required, no submit (qBittorrent or spill)
 pf seed --hf-cache                           # every complete model in the Hugging Face cache, asking per model
 pf seed --from-cache                         # seed already-listed torrents from cached files (qBittorrent or spill)
 pf seed --comfyui DIR                        # also hash ComfyUI weight files, matched by content hash (implies --from-cache)
 pf seed --upgrade [repo]                     # relist v1 torrents as hybrid v1+v2 (per-file swarms); or switch to replacements
 pf seed --update-trackers                    # add your seeding tracker to torrents already seeding
 pf seed --per-file                           # one swarm per shared file (1 MiB+), on by default (--no-per-file to turn off)
+pf seed --update-per-file                    # per-file swarms for models you already seed
 pf seed --budget 200G                        # download and seed the most-needed model files, in a dedicated folder
                                              # (pf smart-seed --budget 200G is the same command)
 pf submit --repo org/model FOLDER            # package and submit a folder (--dry-run to preview; still writes the output folder)
-pf work                                      # build torrents for queued model requests, streamed from Hugging Face
+pf submit --direct --repo org/model FOLDER   # your own model, not on Hugging Face (--license ID, --web-seed URL)
+pf work                                      # build torrents for queued model requests, streamed from Hugging Face (--once: one job)
 pf work --hashing-threads 3                  # stream and hash up to three files of the same model at once
-pf restore PATH                              # upload .torrent files to fix a listing whose magnet stalls (prompts first; -y skips it)
-pf index [--sync]                            # the cached magnet index: what it holds, and mirror the newest build
+pf restore PATH...                           # upload .torrent files to fix a listing whose magnet stalls (prompts first; -y skips it)
+pf index [--sync|--add]                      # the cached magnet index; --add puts its magnets in qBittorrent or spill
 pf find-model FILE                           # which listed models hold this file (sha256)
 pf keep publish|resolve                      # a model's magnet on the DHT, found by its repo id
 pf origin <path...>                          # where local files came from (--index for a trust-index.jsonl.gz offline)
@@ -84,14 +86,18 @@ Parity target: upstream `pirateface_cli` at commit `9c5c4e1` (0.3.2, 2026-12-15)
   work with spill.
 - `pf download` adds `--max-workers N` (files at once, default 8) and `-q/--quiet`.
 - `pf work`: a 429, 5xx or redirect answer to a direct lease renewal keeps the lease and pauses (Python
-  counts it as lost and gives the job back).
+  counts it as lost and gives the job back). After a submission that fails for a reason worth retrying,
+  pf renews the lease before pausing, so a finished job is not lost to the 10-minute lapse.
 - Smart-seed skips v2-only plan entries with a message, re-adds the files it holds after a restart
-  (Python stops seeding them), and does not use web seeds.
+  before fetching anything (Python stops seeding them), and does not use web seeds. Each torrent writes
+  its own folder, `<v1 infohash>/<name>` (Python shares `<name>` between listings of one name); files
+  a manifest already places under `<name>` stay there. A hash check of files on disk is not counted as
+  a stall, and the manifest is saved after each fetch.
 - `pf keep` talks to the DHT over IPv4 only, prints the published time in UTC, and with `PF_NO_DHT`
   answers at once instead of timing out.
 - Clearing a seed folder removes links to folders too (Python's walk keeps them), so a later link never
   writes through one to a place outside the seed folder.
-- `pf dedupe` runs on Linux and macOS only, and its default cache also honours `HF_HOME`.
+- `pf dedupe` runs on Unix only (Linux, macOS), and its default cache also honours `HF_HOME`.
 - `PF_LISTEN` binds one address (the first entry with a port), not every entry. pf's DHT client has
   its own socket, so a loopback listen address (`PF_NO_INCOMING`) turns the swarm's DHT off.
 - The swarm's DHT is read-only and IPv4-only: pf looks a torrent's peers up (BEP 5 `get_peers`) when it
@@ -222,7 +228,7 @@ sockets, and browsers cannot follow Hugging Face's download redirects across ori
 
 ## Security
 
-- The library is `#![forbid(unsafe_code)]`; FFI code lives only in the binding crates. No shelling out.
+- The library forbids `unsafe` code; FFI code lives only in the binding crates. No shelling out.
 - Site requests never follow redirects. A non-https `PF_API` gets a warning. The HF token goes only to
   the configured HF host and is dropped on cross-host redirects.
 - Torrent paths are refused before any piece is requested: `..`, absolute paths, backslashes, Windows
@@ -248,12 +254,14 @@ written for coding agents and works as a contributor guide too.
 
 ### Releasing
 
-Pushing a tag `vX.Y.Z` that equals the version in `Cargo.toml` runs `.github/workflows/release.yml`: the
-same checks as CI, then `cargo publish`. It needs a crates.io API token stored as the
+Pushing a tag `vX.Y.Z` that equals the version in `Cargo.toml` runs `.github/workflows/release.yml`:
+format, clippy, line limit and tests (a subset of CI), then `cargo publish`. It needs a crates.io API token stored as the
 `CARGO_REGISTRY_TOKEN` secret of the `crates-io` environment (or as a repository secret).
 
+A published version cannot be replaced, so follow [docs/RELEASE.md](docs/RELEASE.md) before tagging.
+
 ```bash
-git tag v0.2.0 && git push origin v0.2.0
+git tag vX.Y.Z && git push origin vX.Y.Z
 ```
 
 ## Changelog and security

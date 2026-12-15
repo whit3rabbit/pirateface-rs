@@ -12,6 +12,11 @@ use crate::torrent::TorrentMeta;
 use crate::util::paths::{repo_folder, unsafe_path};
 use crate::util::skip::{is_skipped_dir, is_skipped_path};
 
+use super::links::is_link;
+#[cfg(test)]
+use super::links::{NO_SYMLINKS, hardlink_list};
+pub use super::links::{clear_links, link, link_under};
+
 const HF_HUB: [&str; 3] = ["models--", "datasets--", "spaces--"];
 
 fn link_err(msg: String) -> Error {
@@ -19,88 +24,43 @@ fn link_err(msg: String) -> Error {
 }
 
 /// A link inside `src` may be read through when its target stays inside `src`, or is a hub-cache blob
-/// (<cache>/models--a--b/blobs/<hash>) of the repo `src` is a snapshot of. Anything else is refused.
-fn allowed_link(target: &Path, src: &Path) -> bool {
+/// of the repo `src` is a snapshot of: `<cache>/models--a--b/blobs/<hash>`, or (huggingface_hub 1.32+)
+/// the cache-wide `<cache>/blobs/<2ch>/<name>` that blob links on to. Anything else is refused.
+fn allowed_link(link: &Path, target: &Path, src: &Path) -> bool {
     if target.starts_with(src) {
         return true;
     }
-    let Some(parent) = target
-        .parent()
-        .filter(|p| p.file_name().is_some_and(|n| n == "blobs"))
-    else {
+    let Some(model_dir) = snapshot_repo(src) else {
         return false;
     };
-    let Some(model_dir) = parent.parent() else {
-        return false;
-    };
-    let named = model_dir
-        .file_name()
-        .and_then(|n| n.to_str())
-        .is_some_and(|n| HF_HUB.iter().any(|h| n.starts_with(h)));
-    named && model_dir.join("snapshots").is_dir() && src.starts_with(model_dir.join("snapshots"))
+    let blobs = model_dir.join("blobs");
+    if target.parent() == Some(blobs.as_path()) {
+        return true;
+    }
+    // The first hop must still be the repo's own blobs folder; only the blob may lead on.
+    let first_hop = std::fs::read_link(link)
+        .ok()
+        .and_then(|t| link.parent()?.join(t).parent().map(Path::to_path_buf))
+        .and_then(|d| std::fs::canonicalize(d).ok());
+    let shared = model_dir.parent().map(|hub| hub.join("blobs"));
+    first_hop.as_deref() == Some(blobs.as_path())
+        && shared.is_some_and(|s| target.parent().and_then(Path::parent) == Some(s.as_path()))
 }
 
-fn is_link(p: &Path) -> bool {
-    std::fs::symlink_metadata(p).is_ok_and(|m| m.file_type().is_symlink())
-}
-
-/// Symlink `dest` to `target`, or hard-link where symlinks need rights (Windows without Developer
-/// Mode). A real file already at `dest` is kept: it is the file itself, or one a client downloaded.
-pub fn link(target: &Path, dest: &Path) -> Result<()> {
-    if dest.exists() && !is_link(dest) {
-        return Ok(());
-    }
-    if let Some(dir) = dest.parent() {
-        std::fs::create_dir_all(dir).map_err(|e| Error::io(dir, e))?;
-    }
-    #[cfg(unix)]
-    let made = std::os::unix::fs::symlink(target, dest);
-    #[cfg(windows)]
-    let made = std::os::windows::fs::symlink_file(target, dest);
-    match made {
-        Ok(()) => Ok(()),
-        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Err(link_err(format!("{} already exists; remove it and rerun", dest.display()))),
-        Err(_) => std::fs::hard_link(target, dest).map_err(|e| {
-            link_err(format!(
-                "could not link {} ({e}). On Windows, turn on Developer Mode (Settings > System > For developers), or use an --out folder on the same drive as the model",
-                dest.display()
-            ))
-        }),
-    }
-}
-
-/// Remove links an earlier run left under `dest`, and the folders that empties. Real files stay, and a
-/// linked folder is never walked: the link is removed, what it points to is untouched.
-pub fn clear_links(dest: &Path) {
-    if !dest.is_dir() || is_link(dest) {
-        return;
-    }
-    fn walk(d: &Path, dirs: &mut Vec<PathBuf>) {
-        let Ok(entries) = std::fs::read_dir(d) else {
-            return;
-        };
-        for e in entries.flatten() {
-            let p = e.path();
-            match e.file_type() {
-                // Every link goes, folder links too (Python keeps those): a kept folder link would
-                // let the next `link()` write through it, outside the seed folder. Only the link is
-                // removed, never what it points to; Windows removes a folder link with remove_dir.
-                Ok(t) if t.is_symlink() => {
-                    let _ = std::fs::remove_file(&p).or_else(|_| std::fs::remove_dir(&p));
-                }
-                Ok(t) if t.is_dir() => {
-                    walk(&p, dirs);
-                    dirs.push(p);
-                }
-                _ => {}
-            }
+/// The repo folder (`models--a--b`) when `src` is inside one of its snapshots.
+fn snapshot_repo(src: &Path) -> Option<PathBuf> {
+    let mut p = src;
+    while let Some(parent) = p.parent() {
+        if p.file_name().is_some_and(|n| n == "snapshots") {
+            let named = parent
+                .file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| HF_HUB.iter().any(|h| n.starts_with(h)));
+            return named.then(|| parent.to_path_buf());
         }
+        p = parent;
     }
-    let mut dirs = Vec::new();
-    walk(dest, &mut dirs);
-    for d in dirs {
-        let _ = std::fs::remove_dir(d); // only empty folders go
-    }
+    None
 }
 
 /// Why these torrent paths can't be written as-is everywhere: unsafe names, or names (file or folder)
@@ -129,8 +89,13 @@ pub fn unportable(paths: &[String]) -> Vec<String> {
 
 /// Link the model files in `src` into `dest`. Returns (included, skipped), both sorted.
 pub fn stage(src: &Path, dest: &Path) -> Result<(Vec<String>, Vec<String>)> {
-    clear_links(dest);
     let root = std::fs::canonicalize(src).map_err(|e| Error::io(src, e))?;
+    // src is dest: the files are already where the torrent is built from. Clearing "old links" there
+    // would remove the source's own links, so it is decided before anything is cleared.
+    let same = std::fs::canonicalize(dest).is_ok_and(|d| d == root);
+    if !same {
+        clear_links(dest);
+    }
     let (mut included, mut skipped, mut seen) = (Vec::new(), Vec::new(), HashSet::new());
     let mut stack = vec![(src.to_path_buf(), String::new())];
     while let Some((dir, rel_dir)) = stack.pop() {
@@ -158,7 +123,11 @@ pub fn stage(src: &Path, dest: &Path) -> Result<(Vec<String>, Vec<String>)> {
                 None
             };
             if p.is_dir() {
-                if linked && !resolved.as_deref().is_some_and(|t| allowed_link(t, &root)) {
+                if linked
+                    && !resolved
+                        .as_deref()
+                        .is_some_and(|t| allowed_link(&p, t, &root))
+                {
                     if is_skipped_dir(&rel) {
                         continue; // a skipped tree: left out, not refused
                     }
@@ -174,7 +143,11 @@ pub fn stage(src: &Path, dest: &Path) -> Result<(Vec<String>, Vec<String>)> {
                 skipped.push(rel);
                 continue;
             }
-            if linked && !resolved.as_deref().is_some_and(|t| allowed_link(t, &root)) {
+            if linked
+                && !resolved
+                    .as_deref()
+                    .is_some_and(|t| allowed_link(&p, t, &root))
+            {
                 return Err(link_err(format!(
                     "{} links outside the model folder",
                     p.display()
@@ -194,12 +167,10 @@ pub fn stage(src: &Path, dest: &Path) -> Result<(Vec<String>, Vec<String>)> {
             problems[..problems.len().min(20)].join("\n    ")
         )));
     }
-    let same = std::fs::canonicalize(dest).is_ok_and(|d| d == root);
     if !same {
-        // src is dest: the files are already where the torrent is built from (links would loop).
         let abs = std::path::absolute(src).map_err(|e| Error::io(src, e))?;
         for rel in &included {
-            link(&abs.join(rel), &dest.join(rel))?;
+            link_under(dest, rel, &abs.join(rel))?;
         }
     }
     Ok((included, skipped))
@@ -215,7 +186,7 @@ pub fn link_existing(src: &Path, dest: &Path, paths: &[String]) -> Result<usize>
     let abs = std::path::absolute(src).map_err(|e| Error::io(src, e))?;
     let found: Vec<&String> = paths.iter().filter(|p| has(p)).collect();
     for p in &found {
-        link(&abs.join(p), &dest.join(p))?;
+        link_under(dest, p, &abs.join(p))?;
     }
     Ok(found.len())
 }
@@ -294,3 +265,7 @@ pub fn magnet(v1: &str, v2: Option<&str>, name: Option<&str>, trackers: &[String
     }
     m
 }
+
+#[cfg(test)]
+#[path = "package_tests.rs"]
+mod tests;

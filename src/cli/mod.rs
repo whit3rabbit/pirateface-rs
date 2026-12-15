@@ -127,8 +127,10 @@ pub fn main() -> ExitCode {
         }
     };
     let code = runtime.block_on(async {
+        let run = run(cli);
+        tokio::pin!(run);
         tokio::select! {
-            result = run(cli) => match result {
+            result = &mut run => match result {
                 Ok(code) => code,
                 Err(e) => {
                     // Errors carry site and Hugging Face text: escape terminal controls.
@@ -137,6 +139,16 @@ pub fn main() -> ExitCode {
                 }
             },
             _ = tokio::signal::ctrl_c() => {
+                CANCEL.cancel();
+                // A seed recheck stopped now would leave a stopped torrent on links to model files:
+                // let it remove that torrent first. A second Ctrl-C does not wait.
+                if pirateface::clients::cleanup_pending() {
+                    eprintln!("\nStopping: removing the torrent pf added for its recheck...");
+                    tokio::select! {
+                        _ = tokio::time::timeout(CLEANUP_GRACE, &mut run) => {}
+                        _ = tokio::signal::ctrl_c() => {}
+                    }
+                }
                 eprintln!("\nStopped.");
                 ExitCode::from(130)
             }
@@ -148,6 +160,13 @@ pub fn main() -> ExitCode {
     runtime.shutdown_timeout(SHUTDOWN_GRACE);
     code
 }
+
+/// Cancelled on Ctrl-C. Commands that clean up on a cancel (seed rechecks) watch it.
+pub(crate) static CANCEL: std::sync::LazyLock<tokio_util::sync::CancellationToken> =
+    std::sync::LazyLock::new(tokio_util::sync::CancellationToken::new);
+
+/// How long a Ctrl-C waits for a recheck to remove the torrent it added.
+const CLEANUP_GRACE: std::time::Duration = std::time::Duration::from_secs(15);
 
 /// How long `pf` waits for blocking work after the command ends or is stopped.
 const SHUTDOWN_GRACE: std::time::Duration = std::time::Duration::from_secs(2);

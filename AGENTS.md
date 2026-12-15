@@ -29,6 +29,7 @@ Run all of these before calling a change done:
 ```bash
 cargo fmt --all --check
 cargo clippy --all-targets --all-features
+cargo clippy --workspace --all-targets
 cargo test --all-features
 cargo check --no-default-features
 cargo check --no-default-features --features blocking
@@ -36,7 +37,7 @@ scripts/check-lines.sh
 cargo deny check
 ```
 
-For a change under `bindings/` (or to a type they mirror, such as `Event`, `Outcome`, `Plan`, `Error`):
+For a change under `bindings/` (or to a type they mirror, such as `EventData`, `OutcomeData`, `PlanData`, `BindError` in `bindings/shared`):
 
 ```bash
 cargo test --workspace
@@ -56,7 +57,7 @@ a `pf <cmd> --help` smoke run and an MSRV job. MSRV is 1.100: check it with
 | Path | What lives there |
 | --- | --- |
 | `src/config.rs` | `Config::from_env()`: site, HF and swarm settings, plus the `Env` lookup every environment reader takes. Client and account variables are read where they are used; `docs/ENV.md` lists every one |
-| `src/error.rs` | The crate's `Error` enum. The CLI maps variants to exit codes (`cli/ask.rs`) |
+| `src/error.rs` | The crate's `Error` enum. The CLI exits 75 on `RateLimited` (`cli/ask.rs`), 1 on other errors |
 | `src/util/` | Atomic writes, hashing, path safety, shared regexes (`patterns.rs`), size parsing |
 | `src/swarm/`, `src/fleet/` | librqbit session and Smart Seeding (feature `torrent`) |
 | `src/blocking.rs` | Sync facade (feature `blocking`) |
@@ -66,7 +67,7 @@ a `pf <cmd> --help` smoke run and an MSRV job. MSRV is 1.100: check it with
 
 ## Rules
 
-- **Files stay under 400 lines.** `scripts/check-lines.sh` checks `src/` and `tests/`. Split a module
+- **Files stay under 400 lines.** `scripts/check-lines.sh` checks every `.rs` under `src/`, `tests/` and `bindings/`. Split a module
   before it reaches the limit; don't compress code to fit.
 - **No shelling out** to other programs. (`unsafe` is already forbidden in `Cargo.toml`.)
 - **No `unwrap()` outside tests** (clippy `unwrap_used`). Return an `Error` with a message that says
@@ -87,7 +88,8 @@ a `pf <cmd> --help` smoke run and an MSRV job. MSRV is 1.100: check it with
 - Input limits (`bindings/shared/src/limits.rs`) and token redaction (`ClientOptions::fmt_redacted`)
   live in `shared`. A new input field gets a limit there; a new secret field is redacted there.
 - `unsafe` is allowed only in `bindings/uniffi`, `bindings/node` and `bindings/c`. Every C entry point
-  runs inside `guard` (no panic crosses `extern "C"`), with a `// SAFETY:` note per block.
+  that runs library code goes through `guard` (`catch_unwind` if it returns nothing; no panic crosses
+  `extern "C"`), with a `// SAFETY:` note per block.
 - Error codes (`bindings/shared/src/error.rs`) are a public contract: add codes, never rename them.
 
 ## Security invariants
@@ -99,12 +101,13 @@ Don't weaken these without an explicit decision from the maintainer:
 - Every byte from the swarm or a web seed is hashed and checked before it is placed. A mismatch is
   discarded, never kept.
 - Torrent paths are validated before any piece is requested (`util/paths.rs`): no `..`, absolute paths,
-  backslashes, Windows reserved names, case collisions or symlinks. Site-provided paths (`pf work`
-  jobs, `pf keep` file lists) go through the same checks.
+  backslashes, Windows reserved names or case collisions; symlinks are refused in `torrent/meta.rs`.
+  Site-provided `pf work` job paths go through the same checks. `pf keep` only prints its file list and
+  never writes those paths.
 - Commit ids (HF `sha`, site `revision`, ref files) must be 40 hex before use (`patterns::commit_id`).
   `pf work` repo ids and library `Request.repo` must pass `is_repo`.
 - File names with control characters are refused on every OS. Remote text is printed through
-  `util::text::printable`.
+  `util::text::printable` (`pf keep`: `keep::show::printable`).
 - Inputs are bounded: .torrent size, bencode depth, JSON body size. Web seeds are limited to
   pirateface.co or the `PF_API` host.
 - Writes go through `util/atomic.rs` (temp file in the same folder, fsync, rename). The key file is

@@ -1006,14 +1006,16 @@ public func FfiConverterTypeClient_lift(_ handle: UInt64) throws -> Client {
 
 /**
  * Receives download events, on a background thread. Keep it quick (hop to the main thread for UI).
+ * An exception it raises is dropped: the download goes on.
  */
 public protocol EventListener: AnyObject, Sendable {
     
-    func onEvent(event: Event) 
+    func onEvent(event: Event) throws 
     
 }
 /**
  * Receives download events, on a background thread. Keep it quick (hop to the main thread for UI).
+ * An exception it raises is dropped: the download goes on.
  */
 open class EventListenerImpl: EventListener, @unchecked Sendable {
     fileprivate let handle: UInt64
@@ -1068,7 +1070,7 @@ open class EventListenerImpl: EventListener, @unchecked Sendable {
     
 
     
-open func onEvent(event: Event)  {try! rustCall() {
+open func onEvent(event: Event)throws   {try rustCallWithError(FfiConverterTypeListenerError_lift) {
         uniffiCallStatus in
     uniffi_pirateface_ffi_fn_method_eventlistener_on_event(
             self.uniffiCloneHandle(),
@@ -1118,17 +1120,18 @@ fileprivate struct UniffiCallbackInterfaceEventListener {
                 guard let uniffiObj = try? FfiConverterTypeEventListener.handleMap.get(handle: uniffiHandle) else {
                     throw UniffiInternalError.unexpectedStaleHandle
                 }
-                return uniffiObj.onEvent(
+                return try uniffiObj.onEvent(
                      event: try FfiConverterTypeEvent_lift(event)
                 )
             }
 
             
             let writeReturn = { () }
-            uniffiTraitInterfaceCall(
+            uniffiTraitInterfaceCallWithError(
                 callStatus: uniffiCallStatus,
                 makeCall: makeCall,
-                writeReturn: writeReturn
+                writeReturn: writeReturn,
+                lowerError: FfiConverterTypeListenerError_lower
             )
         }
     )
@@ -1925,6 +1928,85 @@ public func FfiConverterTypePlannedFile_lift(_ buf: RustBuffer) throws -> Planne
 
 
 /**
+ * What a listener's exception becomes on the Rust side. Without a `Result`, UniFFI panics on a
+ * foreign exception, which would abort the download task the event came from.
+ */
+public 
+enum ListenerError: Swift.Error, Equatable, Hashable, Foundation.LocalizedError {
+
+    
+    
+    case Failed(message: String
+    )
+
+    
+
+    
+
+    
+    public var errorDescription: String? {
+        String(reflecting: self)
+    }
+    
+}
+
+#if compiler(>=6)
+extension ListenerError: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeListenerError: FfiConverterRustBuffer {
+    typealias SwiftType = ListenerError
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ListenerError {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+
+        
+
+        
+        case 1: return .Failed(
+            message: try FfiConverterString.read(from: &buf)
+            )
+
+         default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: ListenerError, into buf: inout [UInt8]) {
+        switch value {
+
+        
+
+        
+        
+        case let .Failed(message):
+            writeInt(&buf, Int32(1))
+            FfiConverterString.write(message, into: &buf)
+            
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeListenerError_lift(_ buf: RustBuffer) throws -> ListenerError {
+    return try FfiConverterTypeListenerError.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeListenerError_lower(_ value: ListenerError) -> RustBuffer {
+    return FfiConverterTypeListenerError.lower(value)
+}
+
+
+/**
  * Every failure. The common cases get their own variant; the rest arrive as `Other` with the stable
  * code the C and Node bindings use too.
  */
@@ -2460,7 +2542,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_pirateface_ffi_checksum_method_client_plan() != 4637) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_pirateface_ffi_checksum_method_eventlistener_on_event() != 48624) {
+    if (uniffi_pirateface_ffi_checksum_method_eventlistener_on_event() != 26395) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_pirateface_ffi_checksum_constructor_canceltoken_new() != 47505) {
