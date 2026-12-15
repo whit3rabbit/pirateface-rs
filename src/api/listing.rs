@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use super::{SiteAnswer, SiteClient};
 use crate::error::{Error, Result};
 use crate::torrent::TorrentMeta;
-use crate::util::patterns::commit_id;
+use crate::util::patterns::{commit_id, is_hex};
 
 #[derive(Debug, Clone)]
 pub struct ListingFile {
@@ -56,13 +56,15 @@ impl SiteClient {
             .iter()
             .filter_map(|f| {
                 let sha = shas.get(f.path.as_str())?;
-                Some((
-                    f.path.clone(),
-                    ListingFile {
-                        size: f.size,
-                        sha256: Some(sha.to_ascii_lowercase()),
-                    },
-                ))
+                is_hex(sha, 64).then(|| {
+                    (
+                        f.path.clone(),
+                        ListingFile {
+                            size: f.size,
+                            sha256: Some(sha.to_ascii_lowercase()),
+                        },
+                    )
+                })
             })
             .collect();
         // The commit becomes a hub cache folder name: only a real commit id is usable.

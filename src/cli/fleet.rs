@@ -48,8 +48,8 @@ pub async fn run(args: Args) -> anyhow::Result<ExitCode> {
     let events = renderer.sink();
     // Notes go to stdout and pauses to stderr, as the Python client prints them; progress is stderr.
     let sink: pirateface::fleet::Sink = Arc::new(move |msg| match msg {
-        Msg::Out(line) => println!("{line}"),
-        Msg::Err(line) => eprintln!("{line}"),
+        Msg::Out(line) => println!("{}", pirateface::util::text::printable(&line)),
+        Msg::Err(line) => eprintln!("{}", pirateface::util::text::printable(&line)),
         Msg::Event(e) => events(e),
     });
     let opts = Options {

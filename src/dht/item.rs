@@ -44,6 +44,7 @@ pub fn verify(public_key: &[u8; 32], salt: &[u8], seq: i64, value: &[u8], sig: &
         return false;
     };
     seq >= 0
+        && salt.len() <= MAX_SALT
         && value.len() <= MAX_VALUE
         && vk
             .verify_strict(&signed_buffer(salt, seq, value), &sig)

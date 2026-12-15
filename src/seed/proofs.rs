@@ -11,7 +11,9 @@ use serde_json::{Value, json};
 use crate::api::SiteClient;
 use crate::error::{Error, Result};
 use crate::torrent::hybrid::Blocks;
+use crate::torrent::hybrid::MAX_PIECE_LENGTH;
 use crate::torrent::hybrid::merkle::{BLOCK, Hash, ZERO};
+use crate::util::text::printable;
 
 /// Sibling hashes per upload: the most the site takes in one part.
 pub const PART_BYTES: usize = 1 << 20;
@@ -36,8 +38,14 @@ fn levels(mut layer: Vec<Hash>, width: usize) -> Vec<Vec<Hash>> {
 }
 
 fn read_hashes(blocks: &mut Blocks, first: u64, count: usize) -> Result<Vec<Hash>> {
-    blocks.file.seek(SeekFrom::Start(first * 32))?;
-    let mut data = vec![0u8; count * 32];
+    let off = first
+        .checked_mul(32)
+        .ok_or_else(|| Error::Unreadable("block offset overflow".into()))?;
+    let len = count
+        .checked_mul(32)
+        .ok_or_else(|| Error::Unreadable("block count overflow".into()))?;
+    blocks.file.seek(SeekFrom::Start(off))?;
+    let mut data = vec![0u8; len];
     blocks.file.read_exact(&mut data)?;
     Ok(data
         .chunks(32)
@@ -48,7 +56,13 @@ fn read_hashes(blocks: &mut Blocks, first: u64, count: usize) -> Result<Vec<Hash
 /// The sibling hashes of each (path, block) pick, concatenated. The tree is the block's piece for a file
 /// longer than one piece, else the whole file. Picks of one piece share one tree.
 pub fn siblings(blocks: &mut Blocks, picks: &[(String, u64)], plen: u64) -> Result<Vec<u8>> {
-    let per_piece = (plen as usize / BLOCK) as u64;
+    if !plen.is_power_of_two() || !(BLOCK as u64..=MAX_PIECE_LENGTH).contains(&plen) {
+        return Err(Error::Unreadable(format!("invalid pieceLength {plen}")));
+    }
+    if picks.len() > 100_000 {
+        return Err(Error::Unreadable("too many block proof picks".into()));
+    }
+    let per_piece = plen / BLOCK as u64;
     let mut out = Vec::new();
     // The tree the last pick was in, (path, first block), and its levels from the leaves up.
     let mut tree: Option<(String, u64)> = None;
@@ -72,10 +86,16 @@ pub fn siblings(blocks: &mut Blocks, picks: &[(String, u64)], plen: u64) -> Resu
         let (base, width) = if count > per_piece {
             (block - block % per_piece, per_piece)
         } else {
-            (0, count.next_power_of_two())
+            let w = count
+                .checked_next_power_of_two()
+                .ok_or_else(|| Error::Unreadable("block count too large".into()))?;
+            (0, w)
         };
         if tree.as_ref() != Some(&(path.clone(), base)) {
-            let layer = read_hashes(blocks, first + base, width.min(count - base) as usize)?;
+            let start = first
+                .checked_add(base)
+                .ok_or_else(|| Error::Unreadable("block index overflow".into()))?;
+            let layer = read_hashes(blocks, start, width.min(count - base) as usize)?;
             lv = levels(layer, width as usize);
             tree = Some((path.clone(), base));
         }
@@ -131,6 +151,12 @@ pub async fn answer(
         let plen = ch["pieceLength"]
             .as_u64()
             .ok_or_else(|| Error::Unreadable("no pieceLength".into()))?;
+        let meta = crate::torrent::TorrentMeta::parse(torrent)?;
+        if plen != meta.piece_length {
+            return Err(Error::Unreadable(
+                "pieceLength does not match torrent".into(),
+            ));
+        }
         let id = ch["challengeId"].clone();
         let sib = siblings(blocks, &picks, plen)?;
         let parts: Vec<&[u8]> = if sib.is_empty() {
@@ -155,8 +181,9 @@ pub async fn answer(
         Ok(None) => json!({}),
         Ok(Some(n)) => json!({"blockProofParts": n}),
         Err(e) => {
-            eprintln!("    block proofs failed ({e}); submitting without them");
-            json!({"blockProofsError": e.to_string()})
+            let msg = printable(&e.to_string()).into_owned();
+            eprintln!("    block proofs failed ({msg}); submitting without them");
+            json!({"blockProofsError": msg})
         }
     }
 }

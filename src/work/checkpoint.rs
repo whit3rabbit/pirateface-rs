@@ -265,15 +265,19 @@ fn read_progress(lane: &Lane, job: &Job, plen: u64, proofs: bool) -> Result<Prog
             Some(parse_partial(p, entry, plen)?)
         }
     };
-    let need = 32
-        * (done.iter().map(|f| ceil_blocks(f.size)).sum::<u64>()
-            + partial.as_ref().map_or(0, |p| p.offset / BLOCK as u64));
-    if proofs && need > 0 {
+    let blocks_needed = done
+        .iter()
+        .map(|f| ceil_blocks(f.size))
+        .chain(partial.as_ref().map(|p| p.offset / BLOCK as u64))
+        .try_fold(0u64, u64::checked_add)
+        .and_then(|n| n.checked_mul(32))
+        .ok_or_else(|| un("checkpoint block count overflow".into()))?;
+    if proofs && blocks_needed > 0 {
         let blocks = lane.blocks_path();
         let have = std::fs::metadata(&blocks)
             .map_err(|e| un(format!("{}: {e}", blocks.display())))?
             .len();
-        if have < need {
+        if have < blocks_needed {
             return Err(un("saved block hashes are incomplete".into()));
         }
     }

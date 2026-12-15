@@ -204,7 +204,7 @@ async fn a_source_that_does_not_match_its_lfs_sha256_is_rejected() {
     assert!(matches!(e, WorkError::Failed(_)));
     assert_eq!(
         e.to_string(),
-        "sub/c does not match its LFS SHA-256 at abc123."
+        format!("sub/c does not match its LFS SHA-256 at {}.", &REV[..12])
     );
 }
 

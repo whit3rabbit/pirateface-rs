@@ -116,7 +116,7 @@ async fn a_held_lease_waits_it_out_then_asks_again() {
 async fn an_expired_saved_lease_is_dropped_and_the_lane_takes_a_new_job() {
     let r = servers(&[]).await;
     let lane = r.lane();
-    let job = json!({"leaseId": "other", "repoId": "a/b", "revision": "c", "files": [{"path": "x.gguf", "size": 1}]});
+    let job = json!({"leaseId": "other", "repoId": "a/b", "revision": "0123456789abcdef0123456789abcdef01234567", "files": [{"path": "x.gguf", "size": 1}]});
     std::fs::create_dir_all(&lane.dir).unwrap();
     work::state::save(&lane, &parse(&job)).unwrap();
     std::fs::write(lane.files_path(), b"{}").unwrap();

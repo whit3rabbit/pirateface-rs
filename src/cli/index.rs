@@ -7,6 +7,7 @@ use pirateface::config::MIN_FILE_BYTES;
 use pirateface::download::Downloader;
 use pirateface::index;
 use pirateface::util::size::human;
+use pirateface::util::text::printable;
 use pirateface::{Config, Error};
 
 #[derive(clap::Args)]
@@ -48,7 +49,7 @@ pub async fn index(args: IndexArgs) -> anyhow::Result<ExitCode> {
     let date = match date {
         Ok(d) => d,
         Err(e) => {
-            println!("could not read the index: {e}");
+            println!("could not read the index: {}", printable(&e.to_string()));
             return Ok(ExitCode::FAILURE);
         }
     };
@@ -157,7 +158,7 @@ pub async fn find_model(args: FindArgs) -> anyhow::Result<ExitCode> {
     {
         Ok(mut m) => m.remove(&digest).unwrap_or_default(),
         Err(e @ (Error::Unreachable(_) | Error::Unreadable(_))) => {
-            eprintln!("error: {e}");
+            eprintln!("error: {}", printable(&e.to_string()));
             return Ok(ExitCode::FAILURE);
         }
         Err(e) => return Err(e.into()),
@@ -174,8 +175,13 @@ pub async fn find_model(args: FindArgs) -> anyhow::Result<ExitCode> {
         let info = row
             .infohash
             .as_deref()
-            .map_or("?", |h| &h[..h.len().min(12)]);
-        println!("{}  {}  ({size}, {info})", row.repo_id, row.path);
+            .map_or("?".into(), |h| h.chars().take(12).collect::<String>());
+        println!(
+            "{}  {}  ({size}, {})",
+            printable(&row.repo_id),
+            printable(&row.path),
+            printable(&info)
+        );
     }
     Ok(ExitCode::SUCCESS)
 }

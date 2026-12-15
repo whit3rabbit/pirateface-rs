@@ -11,6 +11,19 @@ use super::errors::{WorkError, WorkResult};
 use super::job::{Job, job_problem, py_type};
 use crate::util::atomic::{private_dir, write_bytes};
 
+/// Validate a worker `--name`: 1 to 24 ASCII letters, digits, dots, underscores or hyphens.
+pub fn validate_name(value: &str) -> Result<(), String> {
+    let ok = (1..=24).contains(&value.len())
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'));
+    if ok {
+        Ok(())
+    } else {
+        Err("use 1 to 24 letters, digits, dots, underscores or hyphens".into())
+    }
+}
+
 /// One worker's files: a folder and the optional --name that keeps lanes apart.
 #[derive(Debug, Clone)]
 pub struct Lane {
@@ -214,7 +227,8 @@ mod tests {
             e.contains("is invalid (the body is list, not an object); remove it"),
             "{e}"
         );
-        let bad = json!({"leaseId": "a", "job": {"leaseId": "b", "revision": "r", "repoId": "o/n", "files": []}});
+        let rev = "0123456789abcdef0123456789abcdef01234567";
+        let bad = json!({"leaseId": "a", "job": {"leaseId": "b", "revision": rev, "repoId": "o/n", "files": []}});
         std::fs::write(l.lease_path(), bad.to_string()).expect("write");
         let e = load(&l).expect_err("refused");
         assert!(

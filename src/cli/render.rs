@@ -9,6 +9,7 @@ use indicatif::{MultiProgress, ProgressBar, ProgressDrawTarget, ProgressStyle};
 
 use pirateface::download::{Event, EventSink, Source};
 use pirateface::util::size::human;
+use pirateface::util::text::printable;
 
 use crate::config::{Env, env_text, process_env};
 
@@ -64,7 +65,7 @@ impl Renderer {
         if self.quiet {
             return;
         }
-        let line = format!("{}{text}", dim(&format!("{label:<13}")));
+        let line = format!("{}{}", dim(&format!("{label:<13}")), printable(text));
         // A hidden draw target (stderr piped) drops println, so write the line directly there.
         if self.multi.is_hidden() {
             eprintln!("{line}");
@@ -82,7 +83,7 @@ impl Renderer {
             .multi
             .add(ProgressBar::new(size.unwrap_or(0)).with_style(style));
         bar.set_prefix(format!("{:<12}", source.label()));
-        bar.set_message(path.to_owned());
+        bar.set_message(printable(path).into_owned());
         bar
     }
 
@@ -95,7 +96,7 @@ impl Renderer {
                 bytes,
                 from,
             } => {
-                let short = &commit[..commit.len().min(12)];
+                let short: String = commit.chars().take(12).collect();
                 self.note(
                     "repo",
                     &format!(

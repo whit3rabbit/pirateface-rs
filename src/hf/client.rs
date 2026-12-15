@@ -9,7 +9,7 @@ use serde::Deserialize;
 
 use crate::config::Config;
 use crate::error::{Error, Result};
-use crate::net::{hf_client, host_of, read_limited};
+use crate::net::{hf_client, read_limited, same_origin};
 use crate::torrent::meta::quote_path;
 use crate::util::hash::Fingerprint;
 use crate::util::patterns::{commit_id, is_repo};
@@ -85,7 +85,7 @@ pub enum InfoAnswer {
 pub struct HfClient {
     http: Client,
     endpoint: String,
-    host: Option<String>,
+    base_url: Option<url::Url>,
     token: Option<String>,
 }
 
@@ -97,7 +97,7 @@ impl HfClient {
     pub fn new(config: &Config) -> Result<Self> {
         Ok(HfClient {
             http: hf_client()?,
-            host: host_of(&config.hf_endpoint),
+            base_url: url::Url::parse(&config.hf_endpoint).ok(),
             endpoint: config.hf_endpoint.clone(),
             token: config.hf_token.clone(),
         })
@@ -111,10 +111,10 @@ impl HfClient {
         self.token.is_some()
     }
 
-    /// Attach the token only for the configured endpoint's host.
+    /// Attach the token only for the configured endpoint's origin (scheme, host, port, no userinfo).
     pub(crate) fn authed(&self, req: RequestBuilder, url: &str) -> RequestBuilder {
-        match (&self.token, host_of(url)) {
-            (Some(t), Some(h)) if Some(&h) == self.host.as_ref() => req.bearer_auth(t),
+        match (&self.token, &self.base_url, url::Url::parse(url).ok()) {
+            (Some(t), Some(base), Some(target)) if same_origin(&target, base) => req.bearer_auth(t),
             _ => req,
         }
     }

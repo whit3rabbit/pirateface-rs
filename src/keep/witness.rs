@@ -44,7 +44,7 @@ pub async fn witness(site: &SiteClient, repo: &str) -> Result<Witness, String> {
         .get(url.as_str(), WITNESS_TIMEOUT, BODY_LIMIT, None)
         .await
         .map_err(|_| format!("no answer from {}", site.base()))?;
-    if status.as_u16() >= 400 {
+    if !status.is_success() {
         return Err(format!("HTTP {}", status.as_u16()));
     }
     let answer: Value =

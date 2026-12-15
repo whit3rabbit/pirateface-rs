@@ -10,6 +10,7 @@ use crate::bencode::{self, Limits, Value};
 use crate::config::MAX_TORRENT_BYTES;
 use crate::error::{Error, Result};
 use crate::util::paths::{listing_problems, unsafe_here};
+use crate::util::text::printable;
 
 /// Pad bytes a creator wrote out by hand, without attr=p to say so.
 const PAD_DIR: &str = ".pad";
@@ -71,9 +72,8 @@ impl TorrentMeta {
         let bad = |e: bencode::DecodeError| Error::Unreadable(format!("not a .torrent: {e}"));
         let span = bencode::info_span(data, Limits::default()).map_err(bad)?;
         let span = span.ok_or_else(|| Error::Unreadable("the .torrent has no info dict".into()))?;
-        let outer = bencode::decode(data, Limits::default()).map_err(bad)?;
-        let mut meta = Self::from_info(&data[span])?;
-        meta.url_list = match outer.get("url-list") {
+        let mut outer = bencode::decode(data, Limits::default()).map_err(bad)?;
+        let url_list = match outer.get("url-list") {
             Some(Value::Bytes(b)) => vec![utf8(b, "url-list")?],
             Some(Value::List(l)) => l
                 .iter()
@@ -104,24 +104,52 @@ impl TorrentMeta {
                 }
             }
         }
+        let info = match &mut outer {
+            Value::Dict(d) => d.remove(b"info".as_slice()),
+            _ => None,
+        }
+        .ok_or_else(|| Error::Unreadable("the .torrent has no info dict".into()))?;
+        // Free outer metadata before building TorrentMeta so peak heap never holds two trees.
+        drop(outer);
+        let mut meta = Self::from_info_value(&info, &data[span])?;
+        meta.url_list = url_list;
         meta.trackers = trackers;
         Ok(meta)
     }
 
     /// Parse a bare bencoded info dict (what a peer sends for a magnet).
     pub fn from_info(info_bytes: &[u8]) -> Result<Self> {
+        if info_bytes.len() > MAX_TORRENT_BYTES {
+            return Err(Error::Unreadable(format!(
+                "the info dict is over {MAX_TORRENT_BYTES} bytes"
+            )));
+        }
         let info = bencode::decode(info_bytes, Limits::default())
             .map_err(|e| Error::Unreadable(format!("bad info dict: {e}")))?;
+        Self::from_info_value(&info, info_bytes)
+    }
+
+    fn from_info_value(info: &Value, info_bytes: &[u8]) -> Result<Self> {
         let name_raw = info
             .get("name")
             .and_then(Value::as_bytes)
             .ok_or_else(|| Error::Unsafe("the torrent has no name".into()))?;
-        let name = utf8(&name_raw[..name_raw.len().min(4096)], "the torrent's name")?;
+        if name_raw.len() > 4096 {
+            return Err(Error::Unsafe("the torrent's name is too long".into()));
+        }
+        let name = utf8(name_raw, "the torrent's name")?;
+        let name_shown = printable(&name).into_owned();
+        if name.contains('/') {
+            return Err(Error::Unsafe(format!(
+                "{name_shown}: refusing {}: leaves its folder",
+                printable(&name)
+            )));
+        }
         let piece_length = info
             .get("piece length")
             .and_then(Value::as_int)
             .filter(|n| *n > 0)
-            .ok_or_else(|| Error::Unreadable(format!("{name}: no piece length")))?
+            .ok_or_else(|| Error::Unreadable(format!("{name_shown}: no piece length")))?
             as u64;
         let mut files = Vec::new();
         let mut offset = 0u64;
@@ -129,14 +157,21 @@ impl TorrentMeta {
         let mut symlinks = Vec::new();
         let single = info.get("files").is_none();
         if single {
+            if info
+                .get("attr")
+                .and_then(Value::as_bytes)
+                .is_some_and(|a| a.contains(&b'l'))
+            {
+                symlinks.push(format!("{name_shown}: a symlink"));
+            }
             let len = info.get("length").and_then(Value::as_int).ok_or_else(|| {
                 Error::Unsafe(format!(
-                    "{name}: the torrent has no file list this client can read"
+                    "{name_shown}: the torrent has no file list this client can read"
                 ))
             })?;
             files.push(TorrentFile {
                 path: name.clone(),
-                size: nonneg(len, &name)?,
+                size: nonneg(len, &name_shown)?,
                 index: 0,
                 offset: 0,
             });
@@ -145,10 +180,13 @@ impl TorrentMeta {
             let list = info
                 .get("files")
                 .and_then(Value::as_list)
-                .ok_or_else(|| Error::Unreadable(format!("{name}: bad file list")))?;
+                .ok_or_else(|| Error::Unreadable(format!("{name_shown}: bad file list")))?;
             for (index, f) in list.iter().enumerate() {
                 total_entries += 1;
-                let size = nonneg(f.get("length").and_then(Value::as_int).unwrap_or(-1), &name)?;
+                let size = nonneg(
+                    f.get("length").and_then(Value::as_int).unwrap_or(-1),
+                    &name_shown,
+                )?;
                 let attr = f.get("attr").and_then(Value::as_bytes).unwrap_or_default();
                 let parts = f.get("path").and_then(Value::as_list).unwrap_or_default();
                 let start = offset;
@@ -156,33 +194,39 @@ impl TorrentMeta {
                 // the wrong files.
                 offset = offset.checked_add(size).ok_or_else(|| {
                     Error::Unsafe(format!(
-                        "{name}: file sizes add up past what fits in 64 bits"
+                        "{name_shown}: file sizes add up past what fits in 64 bits"
                     ))
                 })?;
-                if attr.contains(&b'p') {
-                    continue;
-                }
                 let parts: Vec<String> = parts
                     .iter()
                     .map(|p| {
-                        p.as_bytes()
-                            .ok_or_else(|| {
-                                Error::Unsafe(format!("{name}: a path part is not a string"))
-                            })
-                            .and_then(|b| utf8(b, &format!("{name}: a path")))
+                        let b = p.as_bytes().ok_or_else(|| {
+                            Error::Unsafe(format!("{name_shown}: a path part is not a string"))
+                        })?;
+                        let s = utf8(b, &format!("{name_shown}: a path"))?;
+                        if s.contains('/') {
+                            return Err(Error::Unsafe(format!(
+                                "{name_shown}: refusing {}: leaves its folder",
+                                printable(&s)
+                            )));
+                        }
+                        Ok(s)
                     })
                     .collect::<Result<_>>()?;
                 if parts.is_empty() {
                     return Err(Error::Unsafe(format!(
-                        "{name}: a file in the torrent has no path"
+                        "{name_shown}: a file in the torrent has no path"
                     )));
                 }
-                if parts[0] == PAD_DIR {
-                    continue;
-                }
                 let path = parts.join("/");
+                if let Some(why) = unsafe_here(&path) {
+                    return Err(Error::Unsafe(format!("{name_shown}: refusing {why}")));
+                }
                 if attr.contains(&b'l') {
-                    symlinks.push(format!("{path}: a symlink"));
+                    symlinks.push(format!("{}: a symlink", printable(&path)));
+                }
+                if attr.contains(&b'p') || parts[0] == PAD_DIR {
+                    continue;
                 }
                 files.push(TorrentFile {
                     path,
@@ -200,9 +244,15 @@ impl TorrentMeta {
             })
             .or_else(|| symlinks.into_iter().next());
         if let Some(why) = why {
-            return Err(Error::Unsafe(format!("{name}: refusing {why}")));
+            return Err(Error::Unsafe(format!("{name_shown}: refusing {why}")));
         }
         let v2 = info.get("meta version").and_then(Value::as_int) == Some(2);
+        if v2 || info.get("file tree").is_some() {
+            let tree = info.get("file tree").ok_or_else(|| {
+                Error::Unsafe(format!("{name_shown}: v2 torrent has no file tree"))
+            })?;
+            super::v2::validate_file_tree(tree, &name_shown)?;
+        }
         Ok(TorrentMeta {
             name,
             files,

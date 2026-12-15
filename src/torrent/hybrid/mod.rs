@@ -20,13 +20,16 @@ pub use hash::{FileHashed, OnPiece, Resume, Resumed, hash_file, hash_file_from};
 pub use walk::files_under;
 
 use crate::error::{Error, Result};
-use crate::util::paths::listing_problems;
+use crate::util::paths::{listing_problems, unsafe_here};
+use crate::util::text::printable;
 
 const MIN_EXP: u32 = 18;
 const MAX_EXP: u32 = 26;
 const TARGET_PIECES: f64 = 2000.0;
 /// 57k pieces x (20 B v1 + 32 B v2) is about 3 MB, the site's .torrent upload limit.
 pub const MAX_PIECES: f64 = 57_000.0;
+/// Largest piece length this builder supports (256 MiB).
+pub const MAX_PIECE_LENGTH: u64 = 256 << 20;
 
 /// About 2000 pieces, 256 KiB to 64 MiB; up to 256 MiB for very large repos.
 pub fn piece_length(total: u64) -> u64 {
@@ -107,9 +110,9 @@ pub fn build(
         Some(p) => p,
         None => piece_length(paths.iter().try_fold(0u64, |sum, p| {
             let f = full(p);
-            std::fs::metadata(&f)
-                .map(|m| sum + m.len())
-                .map_err(|e| Error::io(&f, e))
+            let m = std::fs::metadata(&f).map_err(|e| Error::io(&f, e))?;
+            sum.checked_add(m.len())
+                .ok_or_else(|| Error::Unsafe("file sizes overflow 64 bits".into()))
         })?),
     };
     let name = std::fs::canonicalize(root)
@@ -146,10 +149,19 @@ pub fn build_from(
             "a torrent needs at least one tracker".into(),
         ));
     }
-    if !plen.is_power_of_two() || plen < merkle::BLOCK as u64 {
+    if !plen.is_power_of_two() || plen < merkle::BLOCK as u64 || plen > MAX_PIECE_LENGTH {
         return Err(Error::Invalid(format!(
-            "piece length {plen} is not a power of two >= 16 KiB"
+            "piece length {plen} is not a power of two between 16 KiB and 256 MiB"
         )));
+    }
+    if name.contains('/') {
+        return Err(Error::Unsafe(format!(
+            "refusing {}: leaves its folder",
+            printable(name)
+        )));
+    }
+    if let Some(why) = unsafe_here(name) {
+        return Err(Error::Unsafe(format!("refusing to pack {why}")));
     }
     let joined: Vec<String> = sources.iter().map(|s| s.path.join("/")).collect();
     if let Some(why) = listing_problems(joined.iter().map(String::as_str))
@@ -238,6 +250,9 @@ pub fn build_from(
                 .ok_or(Error::Cancelled)
         })
         .collect::<Result<_>>()?;
+    if hashed.iter().any(|h| h.size > i64::MAX as u64) {
+        return Err(Error::Unsafe("a file exceeds 63-bit bencode length".into()));
+    }
     let mut built = layout::assemble(name, &sources, &hashed, trackers, plen);
     if opts.keep_blocks {
         built.blocks = Some(join_blocks(&sources, block_files)?);
@@ -263,10 +278,22 @@ pub fn assemble(
             "a torrent needs at least one tracker".into(),
         ));
     }
-    if !plen.is_power_of_two() || plen < merkle::BLOCK as u64 {
+    if !plen.is_power_of_two() || plen < merkle::BLOCK as u64 || plen > MAX_PIECE_LENGTH {
         return Err(Error::Invalid(format!(
-            "piece length {plen} is not a power of two >= 16 KiB"
+            "piece length {plen} is not a power of two between 16 KiB and 256 MiB"
         )));
+    }
+    if name.contains('/') {
+        return Err(Error::Unsafe(format!(
+            "refusing {}: leaves its folder",
+            printable(name)
+        )));
+    }
+    if let Some(why) = unsafe_here(name) {
+        return Err(Error::Unsafe(format!("refusing to pack {why}")));
+    }
+    if hashed.iter().any(|h| h.size > i64::MAX as u64) {
+        return Err(Error::Unsafe("a file exceeds 63-bit bencode length".into()));
     }
     if !paths.windows(2).all(|w| w[0] < w[1]) {
         return Err(Error::Invalid("files are not in torrent order".into()));

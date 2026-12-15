@@ -201,10 +201,13 @@ impl<'de> Visitor<'de> for JsonVisitor {
     }
     fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Json, A::Error> {
         let mut pairs: Vec<(String, Json)> = Vec::new();
+        let mut idx: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
         while let Some((k, v)) = map.next_entry::<String, Json>()? {
-            match pairs.iter_mut().find(|(existing, _)| *existing == k) {
-                Some(slot) => slot.1 = v,
-                None => pairs.push((k, v)),
+            if let Some(&pos) = idx.get(&k) {
+                pairs[pos].1 = v;
+            } else {
+                idx.insert(k.clone(), pairs.len());
+                pairs.push((k, v));
             }
         }
         Ok(Json::Object(pairs))

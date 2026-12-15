@@ -26,7 +26,7 @@ use pirateface::{
     seed::hf_cache::Status,
 };
 #[cfg(unix)]
-use wiremock::matchers::{body_string_contains, method};
+use wiremock::matchers::method;
 
 #[cfg(unix)]
 const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
@@ -89,20 +89,49 @@ async fn qbt(server: &MockServer) -> Client {
 }
 
 async fn site_with(root: &str, siblings: serde_json::Value) -> MockServer {
+    use pirateface::bencode::{Value, encode};
+    let root_bytes = hex::decode(root).unwrap();
+    let leaf = Value::dict([
+        ("length", Value::Int((MIB + 5) as i64)),
+        ("pieces root", Value::bytes(root_bytes)),
+    ]);
+    let tree = Value::dict([(
+        "big.bin",
+        Value::Dict(std::collections::BTreeMap::from([(Vec::new(), leaf)])),
+    )]);
+    let info = Value::dict([
+        ("file tree", tree),
+        ("meta version", Value::Int(2)),
+        ("name", Value::str("big.bin")),
+        ("piece length", Value::Int(262_144)),
+    ]);
+    let info_bytes = encode(&info);
+    let v2 = hex::encode(Sha256::digest(&info_bytes));
+    let torrent = encode(&Value::dict([("info", info)]));
     let site = MockServer::start().await;
     Mock::given(path(format!("/api/files/{root}")))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-            "name": "big.bin", "infohashV2": "ab".repeat(32), "siblings": siblings,
+            "name": "big.bin", "infohashV2": v2, "siblings": siblings,
             "torrent": "/api/torrents/perfile.torrent", "root": root})))
         .mount(&site)
         .await;
     Mock::given(path("/api/torrents/perfile.torrent"))
-        .respond_with(
-            ResponseTemplate::new(200).set_body_bytes(b"d4:infod4:name7:big.binee".to_vec()),
-        )
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(torrent))
         .mount(&site)
         .await;
     site
+}
+
+#[cfg(unix)]
+struct BodyContains(Vec<u8>);
+
+#[cfg(unix)]
+impl wiremock::Match for BodyContains {
+    fn matches(&self, req: &wiremock::Request) -> bool {
+        req.body
+            .windows(self.0.len())
+            .any(|w| w == self.0.as_slice())
+    }
 }
 
 #[cfg(unix)]
@@ -122,8 +151,10 @@ async fn shared_files_join_their_swarm_linked_and_unchecked() {
     let client = qbt(&server).await;
     let seeds = tmp.path().join("seeds");
     Mock::given(path("/api/v2/torrents/add"))
-        .and(body_string_contains("name=\"skip_checking\"\r\n\r\ntrue"))
-        .and(body_string_contains(format!("per-file/{}", &root[..16])))
+        .and(BodyContains(b"name=\"skip_checking\"\r\n\r\ntrue".to_vec()))
+        .and(BodyContains(
+            format!("per-file/{}", &root[..16]).into_bytes(),
+        ))
         .respond_with(ResponseTemplate::new(200).set_body_string("Ok."))
         .expect(1)
         .mount(&server)

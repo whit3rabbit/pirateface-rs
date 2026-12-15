@@ -87,7 +87,9 @@ pub fn report_post(
         409 => {
             println!(
                 "{}",
-                answer["error"].as_str().unwrap_or("Already submitted.")
+                crate::util::text::printable(
+                    answer["error"].as_str().unwrap_or("Already submitted.")
+                )
             );
             if answer["existing"]["magnet"].is_string() {
                 let name = torrent_path

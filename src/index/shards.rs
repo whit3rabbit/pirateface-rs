@@ -75,7 +75,21 @@ pub fn web_seed_from(
         return None; // engines honour every ws=; a second one would be an unchecked server
     };
     let url = url::Url::parse(ws).ok()?;
-    if !matches!(url.scheme(), "http" | "https") || !hosts.contains(url.host_str()?) {
+    if !url.username().is_empty() || url.password().is_some() {
+        return None;
+    }
+    let host = url.host_str()?;
+    if !hosts.contains(host) {
+        return None;
+    }
+    let scheme_ok = if host.eq_ignore_ascii_case("pirateface.co") {
+        url.scheme() == "https" && url.port_or_known_default() == Some(443)
+    } else {
+        url.scheme() == "https"
+            || (url.scheme() == "http"
+                && matches!(host, "127.0.0.1" | "localhost" | "::1" | "[::1]"))
+    };
+    if !scheme_ok {
         return None;
     }
     let parts: Vec<&str> = url.path().split('/').filter(|p| !p.is_empty()).collect();
@@ -122,24 +136,31 @@ pub fn magnet_for(infohash: &str, pairs: &[(String, String)], ws_url: &str) -> S
     format!("magnet:?{}", parts.join("&"))
 }
 
-/// A file's bytes: empty when missing, None when it exists but cannot be read (never read as empty:
-/// that would apply a build without its removals). Callers walk the lines in place: copying each
-/// line out doubled the memory of a shard that can be tens of MB.
+const MAX_SHARD_BYTES: u64 = 256 << 20;
+
+/// A file's bytes: empty when missing, None when it exists but cannot be read or exceeds the cap
+/// (never read as empty: that would apply a build without its removals).
 fn read(path: &Path) -> Option<Vec<u8>> {
-    match std::fs::read(path) {
-        Ok(data) => Some(data),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(Vec::new()),
-        Err(_) => None,
-    }
+    use std::io::Read;
+    let file = match std::fs::File::open(path) {
+        Ok(f) => f,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Some(Vec::new()),
+        Err(_) => return None,
+    };
+    let mut data = Vec::new();
+    file.take(MAX_SHARD_BYTES + 1).read_to_end(&mut data).ok()?;
+    (data.len() as u64 <= MAX_SHARD_BYTES).then_some(data)
 }
 
-/// A shard's bytes into `buf`, left empty when it is missing or cannot be read. One buffer serves
-/// every shard: a fresh one each kept the freed ones resident (macOS), a shard's size per build.
+/// A shard's bytes into `buf`, left empty when it is missing, cannot be read, or exceeds the cap.
+/// One buffer serves every shard: a fresh one each kept the freed ones resident (macOS), a shard's
+/// size per build.
 fn read_into(path: &Path, buf: &mut Vec<u8>) {
     use std::io::Read;
     buf.clear();
-    let whole = std::fs::File::open(path).and_then(|mut f| f.read_to_end(buf));
-    if whole.is_err() {
+    let whole =
+        std::fs::File::open(path).and_then(|f| f.take(MAX_SHARD_BYTES + 1).read_to_end(buf));
+    if whole.is_err() || buf.len() as u64 > MAX_SHARD_BYTES {
         buf.clear(); // never half a shard: "the last line wins" needs all of it
     }
 }

@@ -150,7 +150,11 @@ impl Downloader {
     /// Download a repo (or some of its files) and return where everything is.
     pub async fn download(&self, req: &Request) -> Result<Outcome> {
         let plan = self.plan(req).await?;
-        let bytes = plan.files.iter().filter_map(|f| f.size).sum();
+        let bytes = plan
+            .files
+            .iter()
+            .filter_map(|f| f.size)
+            .fold(0u64, u64::saturating_add);
         let from = match plan.source {
             PlanSource::HuggingFace => "Hugging Face",
             PlanSource::PirateFaceOnly => "Pirate Face (only Pirate Face has it)",
@@ -167,10 +171,22 @@ impl Downloader {
             from: from.into(),
         });
         let placement = match &req.local_dir {
-            Some(dir) => Placement::Local(dir.clone()),
+            Some(dir) => {
+                if let Some(bad) = plan
+                    .files
+                    .iter()
+                    .find(|f| crate::hf::cache::is_local_reserved(&f.path))
+                {
+                    return Err(crate::Error::Unsafe(format!(
+                        "{}: collides with local-dir metadata",
+                        bad.path
+                    )));
+                }
+                Placement::Local(dir.clone())
+            }
             None => Placement::Cache(RepoCache::new(&self.config.hf_cache, &plan.repo)),
         };
-        let ctx = if self.config.disabled {
+        let ctx = if self.config.disabled || plan.private {
             None
         } else {
             match context::build_with_peers(self, &plan).await {

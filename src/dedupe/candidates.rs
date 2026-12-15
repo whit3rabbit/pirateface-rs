@@ -65,7 +65,7 @@ fn is_regular_file(path: &Path) -> bool {
 }
 
 fn is_dir(path: &Path) -> bool {
-    fs::metadata(path).is_ok_and(|m| m.is_dir())
+    fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_dir())
 }
 
 /// Folder entries sorted by name (Python's `sorted(path.iterdir())`).

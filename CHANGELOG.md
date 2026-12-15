@@ -6,6 +6,13 @@ version the Pirate Face site accepts (`/api/cli`).
 
 ## [Unreleased]
 
+### Fixed
+
+- Security hardening across bencode/torrent parsing, download verification, `--local-dir`
+  metadata isolation, gated/private Hugging Face repo checks, per-file/proof/quant validation,
+  `pf work`/`pf smart-seed`/`pf origin`/`pf dedupe`/`pf keep`/DHT bounds, CLI terminal output
+  escaping, and language bindings input validation.
+
 ## [0.2.0] - 2026-12-14
 
 First version for crates.io. Package `pirateface-rs`; the library is imported as `pirateface`; the

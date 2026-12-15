@@ -165,6 +165,43 @@ fn the_c_abi_end_to_end() {
             PF_ERROR
         );
         assert_eq!(last_code(), "invalid");
+        assert_eq!(
+            pf_download(
+                client,
+                req.as_ptr(),
+                None,
+                ptr::null_mut(),
+                ptr::null(),
+                ptr::null_mut()
+            ),
+            PF_ERROR
+        );
+        assert_eq!(last_code(), "invalid");
+        assert_eq!(
+            pf_get(
+                client,
+                c("org/tiny").as_ptr(),
+                ptr::null(),
+                c("config.json").as_ptr(),
+                None,
+                ptr::null_mut(),
+                ptr::null(),
+                ptr::null_mut()
+            ),
+            PF_ERROR
+        );
+        assert_eq!(last_code(), "invalid");
+        assert_eq!(
+            pf_lookup(
+                client,
+                c("org/tiny").as_ptr(),
+                ptr::null(),
+                ptr::null(),
+                ptr::null_mut()
+            ),
+            PF_ERROR
+        );
+        assert_eq!(last_code(), "invalid");
         let token = pf_cancel_new();
         pf_cancel_cancel(token);
         assert_eq!(

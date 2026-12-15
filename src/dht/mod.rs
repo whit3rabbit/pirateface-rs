@@ -16,7 +16,6 @@ mod lookup;
 mod put;
 
 use std::net::{Ipv4Addr, SocketAddr};
-use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
 use tokio::net::UdpSocket;
@@ -45,7 +44,6 @@ pub struct Dht {
     bootstrap: Vec<SocketAddr>,
     /// Nodes on loopback or private addresses are queried only when the routers themselves are local.
     allow_local: bool,
-    tid: AtomicU32,
     query_timeout: Duration,
 }
 
@@ -80,7 +78,6 @@ impl Dht {
             id: id::random_bytes(),
             bootstrap,
             allow_local,
-            tid: AtomicU32::new(u32::from_le_bytes(id::random_bytes())),
             query_timeout: QUERY_TIMEOUT,
         })
     }
@@ -91,10 +88,7 @@ impl Dht {
     }
 
     fn next_tid(&self) -> Vec<u8> {
-        self.tid
-            .fetch_add(1, Ordering::Relaxed)
-            .to_be_bytes()
-            .to_vec()
+        id::random_bytes::<4>().to_vec()
     }
 
     /// Send and forget: a node that can't be reached is the same as one that doesn't answer.

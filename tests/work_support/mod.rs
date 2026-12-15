@@ -18,7 +18,7 @@ use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
 mod common;
 
 pub const KEY: &str = "pfct_00000000000000000000000000000000";
-pub const REV: &str = "abc123";
+pub const REV: &str = "abc1234567890abcdef0123456789abcdef01234";
 pub const HELD: &str = "6ad1f0c4-0c1e-4f8a-9a56-77f9a1c0b7d2";
 
 pub fn trackers() -> Vec<String> {

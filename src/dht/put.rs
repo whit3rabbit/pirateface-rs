@@ -26,7 +26,7 @@ impl Dht {
     ) -> usize {
         let v = Value::bytes(value);
         let encoded = bencode::encode(&v);
-        if encoded.len() > item::MAX_VALUE || salt.len() > item::MAX_SALT {
+        if encoded.len() > item::MAX_VALUE || salt.len() > item::MAX_SALT || seq < 0 {
             return 0;
         }
         let sig = item::sign(key, salt, seq, &encoded);
@@ -44,7 +44,10 @@ impl Dht {
             if !salt.is_empty() {
                 args.insert(b"salt".to_vec(), Value::bytes(salt));
             }
-            let tid = self.next_tid();
+            let mut tid = self.next_tid();
+            while pending.contains_key(&tid) {
+                tid = self.next_tid();
+            }
             self.send(node.addr, &krpc::query(&tid, "put", args)).await;
             pending.insert(tid, node.addr);
         }

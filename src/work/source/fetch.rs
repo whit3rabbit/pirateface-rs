@@ -261,9 +261,21 @@ impl Fetcher {
             return Ok(e);
         }
         let (resp, length) = self
-            .open(&self.url, true, offset, offset + SPAN - 1, TIMEOUT)
+            .open(
+                &self.url,
+                true,
+                offset,
+                offset.saturating_add(SPAN - 1),
+                TIMEOUT,
+            )
             .await
             .map_err(refusal)?;
+        if let Some(e) = expected.filter(|&e| length != e) {
+            return Err(WorkError::Failed(format!(
+                "{}: size mismatch on Hugging Face (expected {e} bytes, got {length})",
+                self.path
+            )));
+        }
         if let Ok(mut d) = self.direct.lock() {
             *d = self.direct_of(&resp);
         }

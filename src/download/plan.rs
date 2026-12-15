@@ -8,7 +8,8 @@ use crate::api::{Listing, SiteClient};
 use crate::error::{Error, Result};
 use crate::hf::{HfClient, InfoAnswer};
 use crate::util::hash::Fingerprint;
-use crate::util::paths::unsafe_here;
+use crate::util::paths::listing_problems;
+use crate::util::patterns::{WEIGHT, is_hex};
 
 #[derive(Debug, Clone)]
 pub struct PlannedFile {
@@ -49,6 +50,8 @@ pub struct Plan {
     pub commit: String,
     pub files: Vec<PlannedFile>,
     pub source: PlanSource,
+    /// True when Hugging Face marked this repo private (must never be queried or rescued on Pirate Face).
+    pub private: bool,
     /// Kept when the plan came from the listing, so the swarm need not ask again.
     pub listing: Option<Listing>,
 }
@@ -71,21 +74,35 @@ pub(crate) fn from_listing(
             listing.commit
         )));
     }
-    let files = listing
-        .files
-        .iter()
-        .map(|(path, f)| PlannedFile {
+    let mut files = Vec::with_capacity(listing.files.len());
+    for (path, f) in &listing.files {
+        let fingerprint = match &f.sha256 {
+            Some(s) if is_hex(s, 64) => Some(Fingerprint::Sha256(s.to_ascii_lowercase())),
+            Some(_) => {
+                return Err(Error::Unreadable(format!(
+                    "{repo}: invalid sha256 in listing for {path}"
+                )));
+            }
+            None if source == PlanSource::IndexStandIn => None,
+            None => {
+                return Err(Error::Unreadable(format!(
+                    "{repo}: missing sha256 in listing for {path}"
+                )));
+            }
+        };
+        files.push(PlannedFile {
             path: path.clone(),
             size: Some(f.size),
-            fingerprint: f.sha256.as_deref().and_then(Fingerprint::from_etag),
-        })
-        .collect();
+            fingerprint,
+        });
+    }
     Ok(Plan {
         repo: repo.into(),
         revision: revision.into(),
         commit: listing.commit.clone(),
         files,
         source,
+        private: false,
         listing: Some(listing),
     })
 }
@@ -123,33 +140,61 @@ pub(crate) async fn resolve_with(
     }
     match hf.model_info(repo, Some(rev), true).await {
         Ok(InfoAnswer::Found(info)) => {
+            if let Some(why) = listing_problems(info.siblings.iter().map(|s| s.rfilename.as_str()))
+                .into_iter()
+                .next()
+            {
+                return Err(Error::Unsafe(format!("{repo}: refusing {why}")));
+            }
             if info.is_gated() && !info.siblings.is_empty() {
                 // Gated repos need accepted terms on Hugging Face; the swarm is never a way around them.
-                let first = &info.siblings[0].rfilename;
-                if !hf.can_read(repo, &info.sha, first).await.unwrap_or(false) {
+                // Probe a weight or non-card file because README.md / LICENSE are often public.
+                let probe = info
+                    .siblings
+                    .iter()
+                    .find(|s| WEIGHT.is_match(&s.rfilename))
+                    .or_else(|| {
+                        info.siblings.iter().find(|s| {
+                            let name = s.rfilename.rsplit('/').next().unwrap_or(&s.rfilename);
+                            !matches!(
+                                name.to_ascii_lowercase().as_str(),
+                                "readme.md"
+                                    | "license"
+                                    | "license.md"
+                                    | "license.txt"
+                                    | ".gitattributes"
+                                    | ".gitignore"
+                            )
+                        })
+                    })
+                    .unwrap_or(&info.siblings[0]);
+                if !hf
+                    .can_read(repo, &info.sha, &probe.rfilename)
+                    .await
+                    .unwrap_or(false)
+                {
                     return Err(Error::LicenseRequired(format!(
                         "{}/{repo} (then set HF_TOKEN)",
                         hf.endpoint()
                     )));
                 }
             }
-            let mut files = Vec::new();
-            for s in &info.siblings {
-                if let Some(why) = unsafe_here(&s.rfilename) {
-                    return Err(Error::Unsafe(format!("{repo}: refusing {why}")));
-                }
-                files.push(PlannedFile {
+            let files = info
+                .siblings
+                .iter()
+                .map(|s| PlannedFile {
                     path: s.rfilename.clone(),
                     size: s.file_size(),
                     fingerprint: s.fingerprint(),
-                });
-            }
+                })
+                .collect();
             Ok(Plan {
                 repo: repo.into(),
                 revision: rev.into(),
                 commit: info.sha.clone(),
                 files,
                 source: PlanSource::HuggingFace,
+                private: info.private,
                 listing: None,
             })
         }

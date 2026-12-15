@@ -117,6 +117,12 @@ pub fn hash_file_from(
     mut blocks: Option<&mut dyn Write>,
     resumed: Resumed<'_>,
 ) -> std::io::Result<FileHashed> {
+    if !plen.is_power_of_two() || !(BLOCK as u64..=super::MAX_PIECE_LENGTH).contains(&plen) {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            format!("invalid piece length {plen}"),
+        ));
+    }
     let per_piece = (plen as usize) / BLOCK;
     let mut v1 = V1Pieces {
         plen,
@@ -130,9 +136,9 @@ pub fn hash_file_from(
     if let Some(from) = from {
         let pieces = from.offset / plen;
         let ok = !keep_sum
-            && from.offset % plen == 0
-            && from.v1.len() as u64 == pieces * 20
-            && from.roots.len() as u64 == pieces * 32;
+            && from.offset.is_multiple_of(plen)
+            && pieces.checked_mul(20) == Some(from.v1.len() as u64)
+            && pieces.checked_mul(32) == Some(from.roots.len() as u64);
         if !ok {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::InvalidInput,

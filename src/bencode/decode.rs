@@ -1,7 +1,11 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::ops::Range;
 
 use super::Value;
+
+/// Upper bound on containers (`l` and `d`) per decode: each empty `BTreeMap` leaf node allocates ~640 B,
+/// so 100k containers caps peak heap from a 4 MiB `.torrent` at ~64 MiB instead of >600 MiB.
+const MAX_CONTAINERS: usize = 100_000;
 
 /// Bounds on untrusted input: nesting depth and total items (strings, ints, containers).
 #[derive(Debug, Clone, Copy)]
@@ -31,6 +35,7 @@ struct Decoder<'a> {
     pos: usize,
     limits: Limits,
     items: usize,
+    containers: usize,
 }
 
 impl<'a> Decoder<'a> {
@@ -46,6 +51,15 @@ impl<'a> Decoder<'a> {
         self.items += 1;
         if self.items > self.limits.max_items {
             self.err("too many items")
+        } else {
+            Ok(())
+        }
+    }
+
+    fn count_container(&mut self) -> Result<(), DecodeError> {
+        self.containers += 1;
+        if self.containers > self.limits.max_items.min(MAX_CONTAINERS) {
+            self.err("too many containers")
         } else {
             Ok(())
         }
@@ -110,6 +124,7 @@ impl<'a> Decoder<'a> {
             Some(b'i') => Ok(Value::Int(self.int()?)),
             Some(b'0'..=b'9') => Ok(Value::Bytes(self.bytes()?.to_vec())),
             Some(b'l') => {
+                self.count_container()?;
                 self.pos += 1;
                 let mut items = Vec::new();
                 while self.peek() != Some(b'e') {
@@ -122,6 +137,7 @@ impl<'a> Decoder<'a> {
                 Ok(Value::List(items))
             }
             Some(b'd') => {
+                self.count_container()?;
                 self.pos += 1;
                 let mut map = BTreeMap::new();
                 while self.peek() != Some(b'e') {
@@ -133,10 +149,63 @@ impl<'a> Decoder<'a> {
                         return self.err("dict key without value");
                     }
                     let v = self.value(depth + 1)?;
-                    map.insert(key, v);
+                    if map.insert(key, v).is_some() {
+                        return self.err("duplicate dict key");
+                    }
                 }
                 self.pos += 1;
                 Ok(Value::Dict(map))
+            }
+            _ => self.err("unexpected byte"),
+        }
+    }
+
+    /// Validate one value without allocating a `Value` tree (used by `info_span`).
+    fn skip_value(&mut self, depth: usize) -> Result<(), DecodeError> {
+        self.count()?;
+        if depth > self.limits.max_depth {
+            return self.err("nested too deeply");
+        }
+        match self.peek() {
+            Some(b'i') => {
+                self.int()?;
+                Ok(())
+            }
+            Some(b'0'..=b'9') => {
+                self.bytes()?;
+                Ok(())
+            }
+            Some(b'l') => {
+                self.count_container()?;
+                self.pos += 1;
+                while self.peek() != Some(b'e') {
+                    if self.peek().is_none() {
+                        return self.err("unterminated list");
+                    }
+                    self.skip_value(depth + 1)?;
+                }
+                self.pos += 1;
+                Ok(())
+            }
+            Some(b'd') => {
+                self.count_container()?;
+                self.pos += 1;
+                let mut keys: HashSet<&'a [u8]> = HashSet::new();
+                while self.peek() != Some(b'e') {
+                    if !matches!(self.peek(), Some(b'0'..=b'9')) {
+                        return self.err("dict key is not a string");
+                    }
+                    let key = self.bytes()?;
+                    if !keys.insert(key) {
+                        return self.err("duplicate dict key");
+                    }
+                    if self.peek().is_none() || self.peek() == Some(b'e') {
+                        return self.err("dict key without value");
+                    }
+                    self.skip_value(depth + 1)?;
+                }
+                self.pos += 1;
+                Ok(())
             }
             _ => self.err("unexpected byte"),
         }
@@ -150,6 +219,7 @@ pub fn decode(data: &[u8], limits: Limits) -> Result<Value, DecodeError> {
         pos: 0,
         limits,
         items: 0,
+        containers: 0,
     };
     let v = d.value(0)?;
     if d.pos != data.len() {
@@ -166,19 +236,29 @@ pub fn info_span(data: &[u8], limits: Limits) -> Result<Option<Range<usize>>, De
         pos: 0,
         limits,
         items: 0,
+        containers: 0,
     };
+    d.count()?;
+    d.count_container()?;
     if d.peek() != Some(b'd') {
         return d.err("not a dict");
     }
     d.pos += 1;
+    let mut keys: HashSet<&[u8]> = HashSet::new();
     let mut found = None;
     while d.peek() != Some(b'e') {
         if !matches!(d.peek(), Some(b'0'..=b'9')) {
             return d.err("dict key is not a string");
         }
         let key = d.bytes()?;
+        if !keys.insert(key) {
+            return d.err("duplicate dict key");
+        }
+        if d.peek().is_none() || d.peek() == Some(b'e') {
+            return d.err("dict key without value");
+        }
         let start = d.pos;
-        d.value(1)?;
+        d.skip_value(1)?;
         if key == b"info" {
             found = Some(start..d.pos);
         }

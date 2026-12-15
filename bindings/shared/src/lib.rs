@@ -135,7 +135,7 @@ impl Core {
     }
 
     /// Run `fut` on this client's runtime and wait for it from any executor. Dropping the returned
-    /// future cancels the call (Swift task cancellation, a dropped promise), and the library then
+    /// future cancels the call (a cancelled Kotlin coroutine or Python task), and the library then
     /// stops at its next check, as with `cancel`.
     async fn run<T, F>(&self, token: CancellationToken, fut: F) -> BindResult<T>
     where
@@ -172,6 +172,7 @@ impl Core {
         req: RequestData,
         cancel: Option<&CancelHandle>,
     ) -> BindResult<PlanData> {
+        req.validate()?;
         let token = self.call_token(cancel)?;
         let dl = self.dl.clone();
         let work = async move { Ok(dl.plan(&req.to_request()).await?.into()) };
@@ -186,6 +187,7 @@ impl Core {
         listener: Option<Listener>,
         cancel: Option<&CancelHandle>,
     ) -> BindResult<OutcomeData> {
+        req.validate()?;
         let token = self.call_token(cancel)?;
         let mut dl = self.dl.clone().with_cancel(token.clone());
         if let Some(l) = listener {

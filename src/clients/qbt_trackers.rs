@@ -2,14 +2,14 @@
 
 use serde_json::json;
 
-use super::qbittorrent::{Body, QBittorrent};
+use super::qbittorrent::{Body, QBittorrent, valid_hash};
 use super::{KEYED, TrackerTally, is_pirateface};
 use crate::error::{Error, Result};
 use crate::prompt::Ask;
 
 impl QBittorrent {
     pub async fn add_tracker(&self, infohash: &str, url: &str, ask: &dyn Ask) -> Result<()> {
-        let h = &infohash[..infohash.len().min(40)];
+        let h = &valid_hash(infohash)?[..40];
         if self.trackers(h).await?.iter().any(|u| u == url) {
             return Ok(());
         }

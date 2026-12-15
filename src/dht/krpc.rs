@@ -189,8 +189,16 @@ pub fn routable(addr: &SocketAddr, allow_local: bool) -> bool {
     if a.port() == 0 || ip.is_unspecified() || ip.is_broadcast() || ip.is_multicast() {
         return false;
     }
-    allow_local
-        || !(ip.is_loopback() || ip.is_private() || ip.is_link_local() || ip.octets()[0] == 0)
+    let [a0, a1, a2, _] = ip.octets();
+    let special = a0 == 0
+        || (a0 == 100 && (a1 & 0xc0) == 64) // CGNAT 100.64.0.0/10
+        || (a0 == 192 && a1 == 0 && a2 == 0) // IETF protocol assignments 192.0.0.0/24
+        || (a0 == 192 && a1 == 0 && a2 == 2) // TEST-NET-1
+        || (a0 == 198 && (a1 & 0xfe) == 18) // Benchmarking 198.18.0.0/15
+        || (a0 == 198 && a1 == 51 && a2 == 100) // TEST-NET-2
+        || (a0 == 203 && a1 == 0 && a2 == 113) // TEST-NET-3
+        || a0 >= 240; // Reserved 240.0.0.0/4
+    allow_local || !(ip.is_loopback() || ip.is_private() || ip.is_link_local() || special)
 }
 
 #[cfg(test)]

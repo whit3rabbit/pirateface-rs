@@ -107,6 +107,14 @@ impl<'a> Seeder<'a> {
 
     /// Seed the torrent Pirate Face already lists, with whatever files `src` has.
     pub async fn seed_listed(&self, repo: &str, src: Option<&Path>, key: &str) -> Result<()> {
+        if !is_repo(repo) {
+            return Err(Error::Refused(
+                "the repo must look like author/model".into(),
+            ));
+        }
+        if let Some(why) = hub::gate_problem(self.dl.hf(), repo, None).await {
+            return Err(Error::Refused(format!("{why}; refusing to seed it")));
+        }
         let (site, api) = (self.dl.site(), &self.dl.config().api);
         let q = match src {
             Some(s) => quant::matching_quant(site, repo, s).await,
@@ -161,7 +169,7 @@ impl<'a> Seeder<'a> {
         }
         std::fs::create_dir_all(&out).map_err(|e| Error::io(&out, e))?;
         let torrent_path = out.join(format!("{name}.torrent"));
-        write_bytes(&torrent_path, &data, None)?;
+        write_bytes(&torrent_path, &data, Some(0o600))?;
         let rest = if have == paths.len() {
             ""
         } else {

@@ -11,7 +11,9 @@ use sha2::{Digest, Sha256};
 
 use crate::api::{Quant, SiteAnswer, SiteClient};
 use crate::bencode::{Limits, Value, decode};
+use crate::torrent::hybrid::MAX_PIECE_LENGTH;
 use crate::torrent::hybrid::merkle::{BLOCK, Hash, ZERO, merkle, merkle_width};
+use crate::util::paths::unsafe_here;
 use crate::util::patterns::WEIGHT;
 
 /// Every file under `src`, "/"-separated and relative. Linked folders are not entered.
@@ -45,7 +47,7 @@ pub fn all_files(src: &Path) -> Vec<String> {
 pub fn weights(src: &Path, paths: &[String]) -> BTreeSet<String> {
     paths
         .iter()
-        .filter(|p| WEIGHT.is_match(p) && src.join(p).is_file())
+        .filter(|p| unsafe_here(p).is_none() && WEIGHT.is_match(p) && src.join(p).is_file())
         .cloned()
         .collect()
 }
@@ -81,22 +83,20 @@ fn v1_span(info: &Value, parts: &[&str], plen: u64) -> Option<(u64, u64, bool)> 
     info.get("pieces")?;
     let pieces_of = |len: u64| len.div_ceil(plen);
     let Some(entries) = info.get("files").and_then(Value::as_list) else {
-        return info
-            .get("length")
-            .and_then(Value::as_int)
-            .map(|l| (0, pieces_of(l as u64), false));
+        let len = u64::try_from(info.get("length")?.as_int()?).ok()?;
+        return Some((0, pieces_of(len), false));
     };
     let is_pad = |e: &Value| {
         e.get("attr")
             .and_then(Value::as_bytes)
             .is_some_and(|a| a.contains(&b'p'))
     };
-    let mut start = 0;
+    let mut start = 0u64;
     for (i, e) in entries.iter().enumerate() {
         if is_pad(e) {
             continue;
         }
-        let len = e.get("length")?.as_int()? as u64;
+        let len = u64::try_from(e.get("length")?.as_int()?).ok()?;
         let after = entries.get(i + 1);
         let padded_after = after.is_some_and(is_pad);
         let path: Vec<&str> = e
@@ -114,7 +114,7 @@ fn v1_span(info: &Value, parts: &[&str], plen: u64) -> Option<(u64, u64, bool)> 
         if !len.is_multiple_of(plen) && !padded_after {
             return None;
         }
-        start += pieces_of(len);
+        start = start.checked_add(pieces_of(len))?;
     }
     None
 }
@@ -122,15 +122,22 @@ fn v1_span(info: &Value, parts: &[&str], plen: u64) -> Option<(u64, u64, bool)> 
 fn v1_agrees(file: &Path, info: &Value, size: u64, parts: &[&str], plen: u64) -> Option<bool> {
     let pieces = info.get("pieces")?.as_bytes()?;
     let (start, count, padded) = v1_span(info, parts, plen)?;
-    if (start + count) as usize > pieces.len() / 20 {
+    if count == 0 || start.checked_add(count)? as usize > pieces.len() / 20 {
         return None;
     }
     for index in BTreeSet::from([0, count.saturating_sub(1)]) {
-        let mut region = read_at(file, index * plen, plen.min(size - index * plen))?;
+        let off = index.checked_mul(plen)?;
+        if off >= size {
+            return None;
+        }
+        let mut region = read_at(file, off, plen.min(size - off))?;
         if padded && (region.len() as u64) < plen {
             region.resize(plen as usize, 0);
         }
-        let at = ((start + index) * 20) as usize;
+        let at = usize::try_from(start.checked_add(index)?.checked_mul(20)?).ok()?;
+        if at + 20 > pieces.len() {
+            return None;
+        }
         if Sha1::digest(&region)[..] != pieces[at..at + 20] {
             return Some(false);
         }
@@ -141,11 +148,17 @@ fn v1_agrees(file: &Path, info: &Value, size: u64, parts: &[&str], plen: u64) ->
 /// Whether the candidate .torrent's hashes for `path` agree with the local file (None: cannot tell).
 /// v2 piece layers at the first and last piece, a file of one piece against its pieces root, else v1.
 pub fn piece_agrees(torrent: &Value, path: &str, src: &Path) -> Option<bool> {
+    if unsafe_here(path).is_some() {
+        return None;
+    }
     let info = torrent.get("info")?;
-    let plen = info.get("piece length")?.as_int()? as u64;
+    let plen = u64::try_from(info.get("piece length")?.as_int()?).ok()?;
+    if !plen.is_power_of_two() || !(BLOCK as u64..=MAX_PIECE_LENGTH).contains(&plen) {
+        return None;
+    }
     let file = src.join(path);
     let size = std::fs::metadata(&file).ok()?.len();
-    if size == 0 || plen < BLOCK as u64 {
+    if size == 0 {
         return None;
     }
     let parts: Vec<&str> = path.split('/').collect();
@@ -189,10 +202,19 @@ pub fn piece_agrees(torrent: &Value, path: &str, src: &Path) -> Option<bool> {
 
 /// Path -> length of the torrent's file entries.
 fn entry_sizes(info: &Value) -> BTreeMap<String, u64> {
-    info.get("files")
-        .and_then(Value::as_list)
-        .into_iter()
-        .flatten()
+    let Some(list) = info.get("files").and_then(Value::as_list) else {
+        let mut map = BTreeMap::new();
+        if let (Some(name), Some(len)) = (
+            info.get("name").and_then(Value::as_str),
+            info.get("length")
+                .and_then(Value::as_int)
+                .and_then(|n| u64::try_from(n).ok()),
+        ) {
+            map.insert(name.to_owned(), len);
+        }
+        return map;
+    };
+    list.iter()
         .filter_map(|e| {
             let path: Vec<&str> = e
                 .get("path")?
@@ -200,7 +222,8 @@ fn entry_sizes(info: &Value) -> BTreeMap<String, u64> {
                 .iter()
                 .filter_map(Value::as_str)
                 .collect();
-            Some((path.join("/"), e.get("length")?.as_int()? as u64))
+            let len = u64::try_from(e.get("length")?.as_int()?).ok()?;
+            Some((path.join("/"), len))
         })
         .collect()
 }

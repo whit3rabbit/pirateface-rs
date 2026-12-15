@@ -242,7 +242,12 @@ impl Seeder<'_> {
                 Status::Seed => "seed",
                 Status::Submit => "submit",
             };
-            println!("    {verb:<7} {:<48} {:>9}  {}", r.repo, r.size, r.why);
+            println!(
+                "    {verb:<7} {:<48} {:>9}  {}",
+                crate::util::text::printable(&r.repo),
+                r.size,
+                crate::util::text::printable(&r.why)
+            );
             plans.push(r);
         }
         Ok(plans)
@@ -313,7 +318,11 @@ impl Seeder<'_> {
                 }
                 Err(e @ Error::NeedsYou { .. }) => needs.push(e),
                 Err(e) => {
-                    eprintln!("error: {e}\n    {} skipped; continuing", r.repo);
+                    eprintln!(
+                        "error: {}\n    {} skipped; continuing",
+                        crate::util::text::printable(&e.to_string()),
+                        crate::util::text::printable(&r.repo)
+                    );
                     failed.push(r.repo);
                 }
             }

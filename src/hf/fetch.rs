@@ -38,7 +38,11 @@ pub async fn fetch_to(
         req = req.header(header::RANGE, format!("bytes={have}-"));
     }
     let resp = tokio::select! {
-        r = req.send() => r.map_err(|e| Error::Unreachable(format!("download ({e})")))?,
+        r = tokio::time::timeout(stall, req.send()) => match r {
+            Err(_) => return Err(Error::Timeout(format!("stalled for {}s", stall.as_secs()))),
+            Ok(Err(e)) => return Err(Error::Unreachable(format!("download ({e})"))),
+            Ok(Ok(r)) => r,
+        },
         _ = cancel.cancelled() => return Err(Error::Cancelled),
     };
     let status = resp.status();

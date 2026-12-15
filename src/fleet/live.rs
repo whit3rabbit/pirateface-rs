@@ -30,10 +30,26 @@ impl LiveEngine {
         let mut pairs: Vec<(PlanFile, TorrentFile)> = Vec::new();
         for file in files {
             match meta.file(&file.path) {
-                Some(tf) => pairs.push((file.clone(), tf.clone())),
+                Some(tf) => {
+                    if i64::try_from(tf.size)
+                        .ok()
+                        .is_some_and(|s| s <= file.size_bytes)
+                    {
+                        let mut adjusted = file.clone();
+                        adjusted.size_bytes = tf.size as i64;
+                        pairs.push((adjusted, tf.clone()));
+                    } else {
+                        self.out(tag(format!(
+                            "{repo}: {} is {} bytes in the torrent, over the plan's {} bytes; skipped",
+                            crate::util::text::printable(&file.path),
+                            tf.size,
+                            file.size_bytes
+                        )));
+                    }
+                }
                 None => self.out(tag(format!(
                     "{repo} has no file {} in its torrent; skipped",
-                    file.path
+                    crate::util::text::printable(&file.path)
                 ))),
             }
         }

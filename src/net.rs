@@ -70,3 +70,14 @@ pub fn host_of(url: &str) -> Option<String> {
         .host_str()
         .map(str::to_ascii_lowercase)
 }
+
+/// True when two URLs share scheme, host (case-insensitive), and effective port, with no userinfo.
+pub fn same_origin(a: &url::Url, b: &url::Url) -> bool {
+    a.username().is_empty()
+        && a.password().is_none()
+        && a.scheme() == b.scheme()
+        && a.host_str()
+            .zip(b.host_str())
+            .is_some_and(|(ah, bh)| ah.eq_ignore_ascii_case(bh))
+        && a.port_or_known_default() == b.port_or_known_default()
+}

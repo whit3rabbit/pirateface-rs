@@ -86,7 +86,6 @@ pub async fn download_magnet(
         return Err(Error::Invalid(V2_ONLY.into()));
     }
     let swarm = dl.swarm().await?;
-    let uri = magnet.to_uri();
     let mut peers = None;
     let meta = swarm.metadata_with(magnet, &mut peers).await?;
     let base = local_dir.unwrap_or_else(|| PathBuf::from("."));
@@ -108,14 +107,17 @@ pub async fn download_magnet(
         only_files: Some(meta.files.iter().map(|f| f.index).collect()),
         overwrite: true,
         output_folder: Some(output.to_string_lossy().into_owned()),
+        trackers: (!magnet.trackers.is_empty()).then(|| magnet.trackers.clone()),
         initial_peers: peers,
         ..AddTorrentOptions::default()
     };
-    let resp = swarm
+    let add = swarm
         .session()
-        .add_torrent(AddTorrent::from_url(uri), Some(opts))
-        .await
-        .map_err(engine)?;
+        .add_torrent(AddTorrent::from_bytes(meta.info_only_torrent()), Some(opts));
+    let resp = tokio::select! {
+        r = add => r.map_err(engine)?,
+        _ = dl.cancel.cancelled() => return Err(Error::Cancelled),
+    };
     let handle = resp
         .into_handle()
         .ok_or_else(|| engine("the engine did not start the torrent"))?;

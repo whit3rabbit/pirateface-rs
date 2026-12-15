@@ -5,5 +5,6 @@
 //! an `other` error.
 
 mod ffi;
+mod helpers;
 
 pub use ffi::*;

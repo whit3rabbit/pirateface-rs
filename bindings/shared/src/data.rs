@@ -29,6 +29,17 @@ impl RequestData {
         serde_json::from_str(text).map_err(|e| BindError::invalid(format!("request: {e}")))
     }
 
+    pub fn validate(&self) -> BindResult<()> {
+        if self
+            .local_dir
+            .as_deref()
+            .is_some_and(|s| s.trim().is_empty())
+        {
+            return Err(BindError::invalid("localDir: give a folder path"));
+        }
+        Ok(())
+    }
+
     pub fn to_request(&self) -> Request {
         Request {
             repo: self.repo.clone(),
@@ -135,7 +146,11 @@ pub struct PlanData {
 impl From<Plan> for PlanData {
     fn from(p: Plan) -> Self {
         PlanData {
-            bytes: p.files.iter().filter_map(|f| f.size).sum(),
+            bytes: p
+                .files
+                .iter()
+                .filter_map(|f| f.size)
+                .fold(0u64, u64::saturating_add),
             files: p
                 .files
                 .into_iter()

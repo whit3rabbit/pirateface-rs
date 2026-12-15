@@ -184,8 +184,11 @@ impl Stream {
                 Err(_) => return false,
             }
         };
-        let (start, end) = (self.next, (self.next + SPAN).min(self.length) - 1);
-        self.next = end + 1;
+        let (start, end) = (
+            self.next,
+            self.next.saturating_add(SPAN).min(self.length) - 1,
+        );
+        self.next = end.saturating_add(1);
         let (tx, rx) = oneshot::channel();
         let f = self.fetcher.clone();
         self.handle.spawn(async move {
@@ -257,6 +260,14 @@ impl Stream {
             .inspect_err(|e| self.error = Some(e.clone()))?;
         if n > 0 {
             self.size += n as u64;
+            if let Some(e) = self.expected.filter(|&e| self.size > e) {
+                let err = WorkError::Failed(format!(
+                    "{}: read from Hugging Face exceeded expected {e} bytes",
+                    self.fetcher.path
+                ));
+                self.error = Some(err.clone());
+                return Err(err);
+            }
             // A poisoned hash has lost bytes: never report a digest from it.
             self.sha.lock().map_err(|_| poisoned())?.update(&buf[..n]);
             (self.on_read)(n as u64)?;

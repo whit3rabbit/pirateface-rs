@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use super::context::SwarmContext;
 use super::events::{Event, Source};
-use super::plan::{Plan, PlannedFile};
+use super::plan::{Plan, PlanSource, PlannedFile};
 use super::{Downloader, FileOutcome};
 use crate::error::{Error, Result};
 use crate::hf::fetch::fetch_to;
@@ -24,7 +24,10 @@ impl Downloader {
         ctx: Option<&SwarmContext>,
         tf: Option<&TorrentFile>,
     ) -> Vec<Source> {
-        let swarm = tf.is_some() && cfg!(feature = "torrent") && self.config.use_swarm;
+        let swarm = tf.is_some()
+            && cfg!(feature = "torrent")
+            && self.config.use_swarm
+            && (f.fingerprint.is_some() || plan.source == PlanSource::IndexStandIn);
         // A web seed has no piece hashes we check, so it needs a fingerprint to compare against.
         let webseed =
             tf.is_some() && f.fingerprint.is_some() && ctx.is_some_and(|c| !c.web_seeds.is_empty());
@@ -74,17 +77,15 @@ impl Downloader {
         }))
     }
 
-    /// The blob's lock, polled so a cancel is seen while another task or process holds it. Two
-    /// paths with the same content share one blob and one `.incomplete` file.
-    async fn lock_blob(&self, cache: &RepoCache, etag: &str) -> Result<std::fs::File> {
+    /// Poll an advisory lock so a cancel is seen while another task or process holds it.
+    async fn wait_lock(&self, file: std::fs::File, lock_path: &Path) -> Result<std::fs::File> {
         use fs4::{FileExt, TryLockError};
-        let file = cache.open_blob_lock(etag)?;
         loop {
             match FileExt::try_lock(&file) {
                 Ok(()) => return Ok(file),
                 Err(TryLockError::WouldBlock) => {}
                 Err(TryLockError::Error(e)) => {
-                    return Err(Error::io(cache.blob_lock_path(etag), e));
+                    return Err(Error::io(lock_path, e));
                 }
             }
             tokio::select! {
@@ -92,6 +93,17 @@ impl Downloader {
                 _ = self.cancel.cancelled() => return Err(Error::Cancelled),
             }
         }
+    }
+
+    async fn lock_blob(&self, cache: &RepoCache, etag: &str) -> Result<std::fs::File> {
+        let file = cache.open_blob_lock(etag)?;
+        self.wait_lock(file, &cache.blob_lock_path(etag)).await
+    }
+
+    async fn lock_local(&self, dir: &Path, path: &str) -> Result<std::fs::File> {
+        let file = Placement::open_local_lock(dir, path)?;
+        self.wait_lock(file, &Placement::local_lock_path(dir, path))
+            .await
     }
 
     pub(crate) async fn fetch_file(
@@ -107,8 +119,8 @@ impl Downloader {
         }
         // Held until this function returns: fetch, verify and commit happen under it.
         let _blob_lock = match place {
-            Placement::Cache(c) => Some(self.lock_blob(c, &etag).await?),
-            Placement::Local(_) => None,
+            Placement::Cache(c) => self.lock_blob(c, &etag).await?,
+            Placement::Local(dir) => self.lock_local(dir, &f.path).await?,
         };
         // Whoever held the lock before may have placed this blob already.
         if let Some(done) = self.cached(plan, place, &f, &etag)? {
@@ -221,7 +233,11 @@ impl Downloader {
                     {
                         Ok(()) => return self.check(tmp, f).await,
                         Err(Error::Cancelled) => return Err(Error::Cancelled),
-                        Err(e) => last = e,
+                        Err(e) => {
+                            // Clear any partial web-seed bytes so a fallback never resumes onto them.
+                            let _ = std::fs::remove_file(tmp);
+                            last = e;
+                        }
                     }
                 }
                 Err(last)
@@ -230,7 +246,8 @@ impl Downloader {
             (Source::Swarm, Some(ctx), Some(tf)) => {
                 let swarm = self.swarm().await?;
                 let src = swarm.fetch(ctx, tf, stall, &progress, &self.cancel).await?;
-                self.copy_checked(&src, tmp, f).await
+                self.copy_checked(&src, tmp, f, plan.source == PlanSource::IndexStandIn)
+                    .await
             }
             _ => Err(Error::Unavailable(format!(
                 "{} cannot serve {}",
@@ -264,9 +281,15 @@ impl Downloader {
     }
 
     /// Copy a completed swarm file to the temp path, hashing on the way (one read instead of two).
-    /// Without a fingerprint (cached-index plans) libtorrent-style piece hashes were the check.
+    /// Without a fingerprint (cached-index plans only) libtorrent-style piece hashes were the check.
     #[cfg_attr(not(feature = "torrent"), allow(dead_code))]
-    async fn copy_checked(&self, src: &Path, tmp: &Path, f: &PlannedFile) -> Result<()> {
+    async fn copy_checked(
+        &self,
+        src: &Path,
+        tmp: &Path,
+        f: &PlannedFile,
+        allow_unfingerprinted: bool,
+    ) -> Result<()> {
         let (src, dest, fp, name) = (
             src.to_path_buf(),
             tmp.to_path_buf(),
@@ -284,7 +307,13 @@ impl Downloader {
                 }
             })?;
             let (Some(fp), Some(h)) = (fp, hasher) else {
-                return Ok(());
+                if allow_unfingerprinted {
+                    return Ok(());
+                }
+                let _ = std::fs::remove_file(&dest);
+                return Err(Error::Unavailable(format!(
+                    "{name}: no fingerprint to check these bytes against"
+                )));
             };
             let actual = h.hex();
             if actual != fp.hex() {

@@ -61,19 +61,23 @@ iso_env() {
     "PIRATEFACE_SEEDS=$home/seeds" "OLLAMA_MODELS=$home/ollama" \
     "QBT_URL=http://127.0.0.1:9" "TR_HOST=127.0.0.1:9" "SPILL_SOCKET=$home/none.sock" \
     "PF_LOG=${PF_LOG:-info,pirateface=debug}"
-  local kv
+  local kv old_f=$-
+  set -f
   for kv in ${PF_SMOKE_ENV:-} ${step_env:-}; do printf '%s\n' "$kv"; done
+  case $old_f in *f*) ;; *) set +f ;; esac
 }
 
 if [ -n "${PF_SMOKE_REPO:-}" ]; then
   repo=$PF_SMOKE_REPO
-  pick=$(env -i HOME="$work/pick" PATH="$PATH" "$root/target/release/examples/smoke_pick" "$repo" \
+  pick=$(env -i HOME="$work/pick" PATH="$PATH" "$root/target/release/examples/smoke_pick" -- "$repo" \
     2>"$logs/pick.err") || { say "error: $repo is not seeded (see $logs/pick.err)"; exit 1; }
 else
   say "==> picking the smallest seeded model"
+  set -f
   # shellcheck disable=SC2086 # candidates are whitespace-separated repo ids
   pick=$(env -i HOME="$work/pick" PATH="$PATH" "$root/target/release/examples/smoke_pick" \
-    ${PF_SMOKE_CANDIDATES:-} 2>"$logs/pick.err") || { cat "$logs/pick.err" >&2; exit 1; }
+    -- ${PF_SMOKE_CANDIDATES:-} 2>"$logs/pick.err") || { set +f; cat "$logs/pick.err" >&2; exit 1; }
+  set +f
   cat "$logs/pick.err" >&2
 fi
 IFS=$'\t' read -r repo bytes seeders infohash nfiles <<<"$pick"
@@ -135,23 +139,27 @@ run_step() {
 }
 
 a="$work/a"       # swarm download, then the cache hit, then the read-only checks on its files
-run_step swarm "$a" "$bytes" download "$repo"
-run_step cached "$a" 0 download "$repo"
+run_step swarm "$a" "$bytes" download -- "$repo"
+run_step cached "$a" 0 download -- "$repo"
 # The web seed and Hugging Face only: no in-process swarm.
-step_env="PF_NO_SWARM=1" run_step webseed "$work/b" "$bytes" download "$repo"
-run_step magnet "$work/c" "$bytes" download "$infohash" --local-dir out
+step_env="PF_NO_SWARM=1" run_step webseed "$work/b" "$bytes" download -- "$repo"
+run_step magnet "$work/c" "$bytes" download --local-dir out -- "$infohash"
 
 snap=$(head -1 "$logs/swarm.out" 2>/dev/null || true)
 if [ -n "$snap" ] && [ -d "$snap" ]; then
-  biggest=$(find -L "$snap" -type f -exec ls -lL {} + | sort -k5 -n | tail -1 | awk '{print $NF}')
-  run_step find-model "$a" 0 find-model "$biggest"
-  run_step origin "$a" 0 origin "$snap"
-  run_step submit-dry-run "$a" 0 submit --repo "$repo" --dry-run --out "$a/pkg" "$snap"
+  if [ "$(uname)" = Darwin ]; then
+    biggest=$(find -L "$snap" -type f -exec stat -f $'%z\t%N' {} + | sort -n | tail -1 | cut -f2-)
+  else
+    biggest=$(find -L "$snap" -type f -exec stat -c $'%s\t%n' {} + | sort -n | tail -1 | cut -f2-)
+  fi
+  run_step find-model "$a" 0 find-model -- "$biggest"
+  run_step origin "$a" 0 origin -- "$snap"
+  run_step submit-dry-run "$a" 0 submit --repo "$repo" --dry-run --out "$a/pkg" -- "$snap"
   run_step dedupe "$a" 0 dedupe
 else
   say "    no snapshot from the swarm step: skipping find-model, origin, submit-dry-run, dedupe"
 fi
-ok_codes=1 run_step keep-resolve "$work/d" 0 keep resolve "$repo"
+ok_codes=1 run_step keep-resolve "$work/d" 0 keep resolve -- "$repo"
 run_step index-sync "$work/e" 0 index --sync
 
 say ""

@@ -44,7 +44,17 @@ async fn measure(dl: &Downloader, repo: &str) -> Result<Option<Pick>> {
     if entry.status.as_deref() != Some("approved") || seeders < 1 {
         return Ok(None);
     }
-    let (Some(torrent), Some(infohash)) = (entry.torrent.as_deref(), entry.infohash.clone()) else {
+    let (Some(torrent), Some(infohash)) = (
+        entry.torrent.as_deref(),
+        entry
+            .infohash
+            .as_deref()
+            .filter(|h| {
+                pirateface::util::patterns::is_hex(h, 40)
+                    || pirateface::util::patterns::is_hex(h, 64)
+            })
+            .map(str::to_ascii_lowercase),
+    ) else {
         return Ok(None);
     };
     let Some(data) = dl.site().torrent_bytes(torrent).await? else {

@@ -115,10 +115,14 @@ fn array<'a>(v: &'a Value, what: &str) -> Result<&'a Vec<Value>> {
 
 fn parse_file(v: &Value) -> Result<PlanFile> {
     let entry = object(v, "a file")?;
+    let size_bytes = number(entry, "size_bytes")?;
+    if size_bytes < 0 {
+        return Err(malformed("size_bytes is negative"));
+    }
     Ok(PlanFile {
         path: text(required(entry, "path")?),
         file_root: text_or_empty(entry, "file_root"),
-        size_bytes: number(entry, "size_bytes")?,
+        size_bytes,
         seeders: count(entry, "seeders")?,
         leechers: count(entry, "leechers")?,
     })

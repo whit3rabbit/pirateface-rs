@@ -37,9 +37,10 @@ impl SiteClient {
         timeout: u64,
         content_type: &str,
     ) -> Result<(reqwest::StatusCode, Option<Value>)> {
+        let url = self.endpoint(path)?;
         let resp = self
             .http
-            .post(format!("{}{path}", self.base))
+            .post(&url)
             .timeout(Duration::from_secs(timeout))
             .bearer_auth(key)
             .header(reqwest::header::CONTENT_TYPE, content_type)
@@ -106,9 +107,13 @@ impl SiteClient {
             Ok(d) => d,
             Err(e) => return down(e.to_string()),
         };
+        let url = match self.endpoint(path) {
+            Ok(u) => u,
+            Err(e) => return down(e.to_string()),
+        };
         let sent = self
             .http
-            .post(format!("{}{path}", self.base))
+            .post(&url)
             .timeout(Duration::from_secs(timeout))
             .bearer_auth(key)
             .header(reqwest::header::CONTENT_TYPE, "application/json")

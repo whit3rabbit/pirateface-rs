@@ -21,7 +21,7 @@ pub use trust::MAX_HASHES_PER_CALL;
 
 use crate::config::{Config, MAX_TORRENT_BYTES};
 use crate::error::{Error, Result};
-use crate::net::{read_limited, retryable, site_client};
+use crate::net::{read_limited, retryable, same_origin, site_client};
 
 const UNREACHABLE_FOR: Duration = Duration::from_secs(30);
 /// Fallback when the site doesn't answer `/api/trackers`.
@@ -55,6 +55,21 @@ impl SiteClient {
 
     pub fn base(&self) -> &str {
         &self.base
+    }
+
+    pub(crate) fn endpoint(&self, path: &str) -> Result<String> {
+        if !path.starts_with('/') || path.starts_with("//") {
+            return Err(Error::Invalid("invalid site API path".into()));
+        }
+        let raw = format!("{}{path}", self.base);
+        let base = url::Url::parse(&self.base).map_err(|e| Error::Invalid(e.to_string()))?;
+        let full = url::Url::parse(&raw).map_err(|e| Error::Invalid(e.to_string()))?;
+        if !same_origin(&full, &base) {
+            return Err(Error::Invalid(
+                "site API path leaves configured origin".into(),
+            ));
+        }
+        Ok(raw)
     }
 
     fn is_down(&self) -> bool {
@@ -120,10 +135,8 @@ impl SiteClient {
         timeout: u64,
         key: Option<&str>,
     ) -> Option<serde_json::Value> {
-        let (status, body) = self
-            .get(&format!("{}{path}", self.base), timeout, JSON_LIMIT, key)
-            .await
-            .ok()?;
+        let url = self.endpoint(path).ok()?;
+        let (status, body) = self.get(&url, timeout, JSON_LIMIT, key).await.ok()?;
         if status.as_u16() >= 400 {
             return None;
         }
@@ -172,10 +185,9 @@ impl SiteClient {
     /// The .torrent at a site path (as the API names it), or None when the site says there is none or
     /// it is over the size limit. Only paths on the site itself are fetched.
     pub async fn torrent_bytes(&self, path: &str) -> Result<Option<Vec<u8>>> {
-        if !path.starts_with('/') || path.starts_with("//") {
+        let Ok(url) = self.endpoint(path) else {
             return Ok(None);
-        }
-        let url = format!("{}{path}", self.base);
+        };
         let (status, data) = match self.get(&url, 30, MAX_TORRENT_BYTES, None).await {
             Err(Error::Unreadable(_)) => return Ok(None),
             other => other?,

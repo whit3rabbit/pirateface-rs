@@ -122,9 +122,10 @@ impl Seeder<'_> {
         let body = json!({"from": v1, "torrent": data_encoding::BASE64.encode(&built.torrent), "manifest": manifest});
         let (code, answer) = self.dl.site().upgrade(key, &body).await?;
         if code != 200 {
-            let why = answer["error"]
-                .as_str()
-                .map_or_else(|| answer.to_string(), |e| printable(e).into_owned());
+            let why = answer["error"].as_str().map_or_else(
+                || printable(&answer.to_string()).into_owned(),
+                |e| printable(e).into_owned(),
+            );
             return Err(Error::Refused(format!(
                 "Pirate Face did not take the upgrade (HTTP {code}): {why}"
             )));
@@ -195,7 +196,11 @@ impl Seeder<'_> {
             {
                 Ok(Some(c)) => upgraded.push(c),
                 Ok(None) => already += 1,
-                Err(e) => problems.push(format!("{repo}: {e}")),
+                Err(e) => problems.push(format!(
+                    "{}: {}",
+                    printable(repo),
+                    printable(&e.to_string())
+                )),
             }
         }
         let (added, skipped) = upgraded
@@ -256,7 +261,11 @@ impl Seeder<'_> {
                 Ok(true) => switched += 1,
                 Ok(false) => skipped += 1,
                 Err(e) => {
-                    println!("    Skipped {}: {e}", t.name);
+                    println!(
+                        "    Skipped {}: {}",
+                        printable(&t.name),
+                        printable(&e.to_string())
+                    );
                     skipped += 1;
                 }
             }
@@ -294,9 +303,10 @@ impl Seeder<'_> {
                 // Another name would download everything again.
                 let repo = status.repo.as_deref().unwrap_or_default();
                 println!(
-                    "    Skipped {}: get its replacement at {}/{repo}",
-                    t.name,
-                    self.dl.config().api
+                    "    Skipped {}: get its replacement at {}/{}",
+                    printable(&t.name),
+                    self.dl.config().api,
+                    printable(repo)
                 );
                 return Ok(false);
             };
@@ -349,8 +359,9 @@ impl Seeder<'_> {
             repos.join(", ")
         };
         println!(
-            "    {} superseded torrent(s) in your torrent client ({names}): switch with: pf seed --upgrade",
-            found.len()
+            "    {} superseded torrent(s) in your torrent client ({}): switch with: pf seed --upgrade",
+            found.len(),
+            printable(&names)
         );
     }
 }

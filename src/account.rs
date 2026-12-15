@@ -2,9 +2,6 @@
 //! to the user's config, saved owner-only. It is sent only to PF_API, never anywhere else.
 
 use std::path::PathBuf;
-use std::sync::LazyLock;
-
-use regex::Regex;
 
 use crate::api::SiteClient;
 use crate::config::{Config, Env, env_path, env_text, process_env};
@@ -12,8 +9,26 @@ use crate::error::{Error, Result};
 use crate::prompt::Ask;
 use crate::util::atomic::{private_dir, write_bytes};
 
-static SEEDING_TRACKER: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^https?://[^ ]+:6970/[^ ]+/announce$").expect("static regex"));
+fn is_seeding_tracker(s: &str) -> bool {
+    if s.chars().any(char::is_control) {
+        return false;
+    }
+    let Ok(u) = url::Url::parse(s) else {
+        return false;
+    };
+    if !matches!(u.scheme(), "http" | "https")
+        || u.port() != Some(6970)
+        || u.host_str().is_none()
+        || !u.username().is_empty()
+        || u.password().is_some()
+        || u.query().is_some()
+        || u.fragment().is_some()
+    {
+        return false;
+    }
+    let parts: Vec<&str> = u.path().split('/').filter(|p| !p.is_empty()).collect();
+    parts.len() == 2 && parts[1] == "announce"
+}
 
 /// %APPDATA% on Windows, else $XDG_CONFIG_HOME or ~/.config: where the Python client keeps it too.
 pub fn key_file() -> PathBuf {
@@ -102,7 +117,7 @@ pub fn forget_rejected_key() {
 pub async fn seeding_tracker(site: &SiteClient) -> Option<String> {
     let key = read_key()?;
     let mine = site.trackers(Some(&key)).await.pop()?;
-    SEEDING_TRACKER.is_match(&mine).then_some(mine)
+    is_seeding_tracker(&mine).then_some(mine)
 }
 
 pub async fn seeding_tracker_or_fail(site: &SiteClient) -> Result<String> {

@@ -242,7 +242,10 @@ impl Dht {
         let mut pending: HashMap<Vec<u8>, Pending> = HashMap::new();
         let mut queries = 0usize;
         for &addr in &self.bootstrap {
-            let tid = self.next_tid();
+            let mut tid = self.next_tid();
+            while pending.contains_key(&tid) {
+                tid = self.next_tid();
+            }
             let args = krpc::args([
                 ("id", Value::bytes(self.id)),
                 ("target", Value::bytes(walk.target)),
@@ -264,7 +267,10 @@ impl Dht {
                 let Some(c) = walk.next() else { break };
                 c.state = State::Asked;
                 let addr = c.node.addr;
-                let tid = self.next_tid();
+                let mut tid = self.next_tid();
+                while pending.contains_key(&tid) {
+                    tid = self.next_tid();
+                }
                 let args = krpc::args([
                     ("id", Value::bytes(self.id)),
                     (key, Value::bytes(walk.target)),

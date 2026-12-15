@@ -52,14 +52,35 @@ pub async fn model(hf: &HfClient, repo: &str, revision: Option<&str>) -> Result<
     })
 }
 
-/// Why the repo must not be packaged, seeded or submitted (private or gated), or None when it reads as
-/// public or cannot be read at all.
+/// Why the repo must not be packaged, seeded or submitted (private or gated), or None when it is
+/// public or absent from Hugging Face (`RepoMissing`). Fails closed on auth errors, outages, or
+/// unreadable answers, and falls back to the repo's default branch if a caller-supplied `revision`
+/// is missing so a bogus `--revision` cannot bypass the check.
 pub async fn gate_problem(hf: &HfClient, repo: &str, revision: Option<&str>) -> Option<String> {
-    let m = model(hf, repo, revision).await.ok()?;
-    if m.private {
-        return Some(format!("{repo} is private on Hugging Face"));
+    let ans = match hf.model_info(repo, revision, true).await {
+        Ok(InfoAnswer::RevisionMissing(_)) if revision.is_some() => {
+            hf.model_info(repo, None, true).await
+        }
+        other => other,
+    };
+    match ans {
+        Ok(InfoAnswer::Found(info)) => {
+            if info.private {
+                Some(format!("{repo} is private on Hugging Face"))
+            } else if info.is_gated() {
+                Some(format!("{repo} is gated on Hugging Face"))
+            } else {
+                None
+            }
+        }
+        Ok(InfoAnswer::RepoMissing | InfoAnswer::RevisionMissing(_)) => None,
+        Ok(InfoAnswer::AuthFailed(msg)) => {
+            Some(format!("could not verify {repo} on Hugging Face ({msg})"))
+        }
+        Err(e) => Some(format!(
+            "could not verify {repo} is public on Hugging Face ({e})"
+        )),
     }
-    m.gated.then(|| format!("{repo} is gated on Hugging Face"))
 }
 
 /// What is wrong with the licence body's shape, or None. A shape change on the site names the field.

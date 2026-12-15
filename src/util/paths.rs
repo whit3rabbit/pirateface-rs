@@ -59,7 +59,7 @@ pub fn collisions<'a>(paths: impl IntoIterator<Item = &'a str>) -> Vec<String> {
             Some(first) if *first != p => {
                 found.push(format!("{first} and {p}: one name once case is folded"))
             }
-            Some(_) => {}
+            Some(_) => found.push(format!("{p}: listed more than once")),
             None => {
                 files.insert(key, p);
                 order.push(p);
@@ -140,6 +140,7 @@ mod tests {
     #[test]
     fn collisions_found() {
         assert_eq!(collisions(["A.bin", "a.bin"]).len(), 1);
+        assert_eq!(collisions(["a.bin", "a.bin"]).len(), 1);
         assert_eq!(collisions(["a", "a/b"]).len(), 1);
         assert_eq!(collisions(["x/a", "X/A/b"]).len(), 1);
         assert!(collisions(["a/b", "a/c", "a"]).len() == 2);

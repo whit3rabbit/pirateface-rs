@@ -65,9 +65,7 @@ fn py_str_repr(s: &str) -> String {
                 out.push('\\');
                 out.push(c);
             }
-            c if (c as u32) < 0x20 || c as u32 == 0x7f => {
-                out.push_str(&format!("\\x{:02x}", c as u32))
-            }
+            c if c.is_control() => out.push_str(&format!("\\x{:02x}", c as u32)),
             c => out.push(c),
         }
     }
@@ -159,10 +157,18 @@ pub fn job_problem(job: &Value) -> Option<String> {
     let Value::Object(j) = job else {
         return Some("job is missing or not an object".into());
     };
-    for field in ["leaseId", "revision"] {
-        if !j.get(field).is_some_and(Value::is_string) {
-            return Some(format!("job.{field} is missing or not a string"));
-        }
+    if !j
+        .get("leaseId")
+        .and_then(Value::as_str)
+        .is_some_and(|l| !l.is_empty())
+    {
+        return Some("job.leaseId is missing or not a string".into());
+    }
+    let Some(rev) = j.get("revision").and_then(Value::as_str) else {
+        return Some("job.revision is missing or not a string".into());
+    };
+    if crate::util::patterns::commit_id(rev).is_none() {
+        return Some("job.revision is not a 40-character commit ID".into());
     }
     let Some(repo) = j.get("repoId").and_then(Value::as_str) else {
         return Some("job.repoId is missing or not a string".into());
@@ -271,15 +277,26 @@ mod tests {
 
     #[test]
     fn problems_name_the_field() {
-        let ok = json!({"leaseId": "l", "repoId": "a/b", "revision": "r", "files": [{"path": "x", "size": null}]});
+        let rev = "0123456789abcdef0123456789abcdef01234567";
+        let ok = json!({"leaseId": "l", "repoId": "a/b", "revision": rev, "files": [{"path": "x", "size": null}]});
         assert!(job_problem(&ok).is_none());
-        let bad = json!({"leaseId": "l", "repoId": "a/b", "revision": "r", "files": [{"path": "x", "size": 1.5}]});
+        let bad = json!({"leaseId": "l", "repoId": "a/b", "revision": rev, "files": [{"path": "x", "size": 1.5}]});
         assert_eq!(
             job_problem(&bad).as_deref(),
             Some("job.files[0].size is float, not a whole number of bytes")
         );
+        for bad_rev in ["", "main", "0123", "../etc"] {
+            let bad = json!({"leaseId": "l", "repoId": "a/b", "revision": bad_rev, "files": []});
+            assert_eq!(
+                job_problem(&bad).as_deref(),
+                Some("job.revision is not a 40-character commit ID"),
+                "{bad_rev}"
+            );
+        }
+        let empty_lease = json!({"leaseId": "", "repoId": "a/b", "revision": rev, "files": []});
+        assert!(job_problem(&empty_lease).is_some());
         for repo in ["ab", "a/..", "a\\b/c", "/abs/x"] {
-            let bad = json!({"leaseId": "l", "repoId": repo, "revision": "r", "files": []});
+            let bad = json!({"leaseId": "l", "repoId": repo, "revision": rev, "files": []});
             assert_eq!(
                 job_problem(&bad).as_deref(),
                 Some("job.repoId is not an owner/name pair"),

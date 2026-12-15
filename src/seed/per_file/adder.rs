@@ -8,15 +8,19 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use sha2::Digest;
+
 use crate::api::{FileRoot, SiteClient};
 use crate::bencode::{Limits, Value, decode};
 use crate::clients::Client;
-use crate::config::MIN_FILE_BYTES;
+use crate::config::{MAX_TORRENT_BYTES, MIN_FILE_BYTES};
 use crate::error::{Error, Result};
 use crate::prompt::Ask;
 use crate::seed::package;
 use crate::torrent::TorrentMeta;
 use crate::util::paths::unsafe_path;
+use crate::util::patterns::is_hex;
+use crate::util::text::printable;
 
 /// A freshly added torrent may 404 for a moment while the client registers it.
 const TRACKER_TRIES: usize = 3;
@@ -140,7 +144,12 @@ impl<'a> Adder<'a> {
                     .as_str()
                     .is_some_and(|h| h.eq_ignore_ascii_case(v1))
             });
-            let Some(h) = entry.infohash_v2.as_deref().map(str::to_lowercase) else {
+            let Some(h) = entry
+                .infohash_v2
+                .as_deref()
+                .filter(|h| is_hex(h, 64))
+                .map(str::to_lowercase)
+            else {
                 continue;
             };
             if only_here {
@@ -149,14 +158,15 @@ impl<'a> Adder<'a> {
             if self.known.contains(&h) {
                 self.had.insert(h);
             } else if !self.added.contains(&h) {
-                match self.add_file(&entry, &h, path, verified).await {
+                match self.add_file(&entry, &h, root, path, verified).await {
                     Ok(true) => {
                         self.added.insert(h);
                     }
                     Ok(false) => {}
                     Err(e) => println!(
-                        "    Skipped {}: {e}",
-                        label.map_or_else(|| path.display().to_string(), str::to_owned)
+                        "    Skipped {}: {}",
+                        printable(&label.map_or_else(|| path.display().to_string(), str::to_owned)),
+                        printable(&e.to_string())
                     ),
                 }
             }
@@ -167,6 +177,7 @@ impl<'a> Adder<'a> {
         &self,
         entry: &FileRoot,
         v2: &str,
+        expected_root: &str,
         path: &Path,
         verified: bool,
     ) -> Result<bool> {
@@ -191,6 +202,10 @@ impl<'a> Adder<'a> {
         }) else {
             return Ok(false);
         };
+        let expected_size = std::fs::metadata(path)
+            .map_err(|e| Error::io(path, e))?
+            .len();
+        validate_per_file_torrent(&torrent, v2, name, expected_root, expected_size)?;
         let folder = self.seeds.join("per-file").join(&root);
         let dest = folder.join(name);
         if std::fs::symlink_metadata(&dest).is_ok_and(|m| m.file_type().is_symlink()) {
@@ -223,4 +238,111 @@ impl<'a> Adder<'a> {
         }
         Ok(())
     }
+}
+
+fn validate_per_file_torrent(
+    data: &[u8],
+    v2: &str,
+    expected_name: &str,
+    expected_root: &str,
+    expected_size: u64,
+) -> Result<()> {
+    if data.len() > MAX_TORRENT_BYTES {
+        return Err(Error::Unreadable(
+            "per-file .torrent exceeds size limit".into(),
+        ));
+    }
+    let span = crate::bencode::info_span(data, Limits::default())
+        .map_err(|e| Error::Unreadable(format!("bad per-file .torrent: {e}")))?
+        .ok_or_else(|| Error::Unreadable("per-file .torrent has no info dict".into()))?;
+    let actual_v2 = hex::encode(sha2::Sha256::digest(&data[span.clone()]));
+    if !actual_v2.eq_ignore_ascii_case(v2) {
+        return Err(Error::Unsafe(
+            "per-file .torrent infohash does not match entry.infohash_v2".into(),
+        ));
+    }
+    let info = decode(&data[span], Limits::default())
+        .map_err(|e| Error::Unreadable(format!("bad per-file info dict: {e}")))?;
+    if info.get("meta version").and_then(Value::as_int) != Some(2) {
+        return Err(Error::Unsafe("per-file .torrent is not v2".into()));
+    }
+    let valid_plen = info
+        .get("piece length")
+        .and_then(Value::as_int)
+        .and_then(|n| u64::try_from(n).ok())
+        .is_some_and(|n| {
+            n.is_power_of_two()
+                && (crate::torrent::hybrid::merkle::BLOCK as u64
+                    ..=crate::torrent::hybrid::MAX_PIECE_LENGTH)
+                    .contains(&n)
+        });
+    if !valid_plen {
+        return Err(Error::Unsafe(
+            "per-file .torrent has invalid piece length".into(),
+        ));
+    }
+    if info.get("files").is_some() {
+        return Err(Error::Unsafe("per-file .torrent has v1 files list".into()));
+    }
+    let name = info
+        .get("name")
+        .and_then(Value::as_str)
+        .ok_or_else(|| Error::Unsafe("per-file .torrent has no valid UTF-8 name".into()))?;
+    if name != expected_name || name.contains('/') || unsafe_path(name, true).is_some() {
+        return Err(Error::Unsafe("per-file .torrent name mismatch".into()));
+    }
+    if info
+        .get("attr")
+        .and_then(Value::as_bytes)
+        .is_some_and(|a| a.contains(&b'l'))
+    {
+        return Err(Error::Unsafe("per-file .torrent is a symlink".into()));
+    }
+    let tree = info
+        .get("file tree")
+        .and_then(Value::as_dict)
+        .ok_or_else(|| Error::Unsafe("per-file .torrent has no file tree".into()))?;
+    if tree.len() != 1 {
+        return Err(Error::Unsafe("per-file .torrent must hold one file".into()));
+    }
+    let entry = tree
+        .get(expected_name.as_bytes())
+        .and_then(Value::as_dict)
+        .ok_or_else(|| Error::Unsafe("per-file .torrent tree name mismatch".into()))?;
+    if entry.len() != 1 {
+        return Err(Error::Unsafe(
+            "per-file .torrent tree must be one leaf".into(),
+        ));
+    }
+    let leaf = entry
+        .get(b"".as_slice())
+        .and_then(Value::as_dict)
+        .ok_or_else(|| Error::Unsafe("per-file .torrent has no leaf metadata".into()))?;
+    if leaf
+        .get(b"attr".as_slice())
+        .and_then(Value::as_bytes)
+        .is_some_and(|a| a.contains(&b'l'))
+    {
+        return Err(Error::Unsafe("per-file .torrent leaf is a symlink".into()));
+    }
+    let size = leaf
+        .get(b"length".as_slice())
+        .and_then(Value::as_int)
+        .and_then(|n| u64::try_from(n).ok())
+        .ok_or_else(|| Error::Unsafe("per-file .torrent leaf has no valid length".into()))?;
+    if size != expected_size {
+        return Err(Error::Unsafe("per-file .torrent length mismatch".into()));
+    }
+    let root_bytes = leaf
+        .get(b"pieces root".as_slice())
+        .and_then(Value::as_bytes)
+        .ok_or_else(|| Error::Unsafe("per-file .torrent leaf has no pieces root".into()))?;
+    let expected_root_bytes = hex::decode(expected_root)
+        .map_err(|_| Error::Invalid("invalid local pieces root".into()))?;
+    if root_bytes != expected_root_bytes.as_slice() {
+        return Err(Error::Unsafe(
+            "per-file .torrent pieces root mismatch".into(),
+        ));
+    }
+    Ok(())
 }

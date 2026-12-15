@@ -102,7 +102,7 @@ impl RepoCache {
             fs::remove_file(&dest).at(&dest)?;
         }
         if symlink(&rel, &dest).is_err() {
-            fs::copy(self.blob(etag), &dest).at(&dest)?;
+            crate::util::atomic::copy_with(&self.blob(etag), &dest, |_| {})?;
         }
         Ok(dest)
     }
@@ -121,6 +121,18 @@ fn symlink(target: &Path, link: &Path) -> std::io::Result<()> {
 #[cfg(not(any(unix, windows)))]
 fn symlink(_: &Path, _: &Path) -> std::io::Result<()> {
     Err(std::io::Error::other("no symlinks"))
+}
+
+/// Paths under `.cache/huggingface` (or `.cache` itself) collide with `--local-dir` metadata and
+/// staging files, so a repo file must not use them there.
+pub fn is_local_reserved(path: &str) -> bool {
+    let mut parts = path.split('/');
+    parts
+        .next()
+        .is_some_and(|a| a.eq_ignore_ascii_case(".cache"))
+        && parts
+            .next()
+            .is_none_or(|b| b.eq_ignore_ascii_case("huggingface"))
 }
 
 /// Where one download puts its files.
@@ -196,6 +208,28 @@ impl Placement {
         }
     }
 
+    /// Per-file lock path for `Placement::Local`.
+    pub fn local_lock_path(dir: &Path, path: &str) -> PathBuf {
+        let mut p = metadata_file(dir, path);
+        p.set_extension("lock");
+        p
+    }
+
+    /// Open (creating) the lock file for a `--local-dir` target path.
+    pub fn open_local_lock(dir: &Path, path: &str) -> Result<fs::File> {
+        let lock_path = Self::local_lock_path(dir, path);
+        if let Some(parent) = lock_path.parent() {
+            fs::create_dir_all(parent).at(parent)?;
+        }
+        fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(&lock_path)
+            .at(&lock_path)
+    }
+
     /// Move a verified file into place and return its final path.
     pub fn commit(&self, verified: &Path, commit: &str, path: &str, etag: &str) -> Result<PathBuf> {
         // Last check before anything is removed or linked: the commit is a folder name (and a line in
@@ -212,6 +246,11 @@ impl Placement {
                 c.link(commit, path, etag)
             }
             Placement::Local(dir) => {
+                if is_local_reserved(path) {
+                    return Err(Error::Unsafe(format!(
+                        "{path}: collides with local-dir metadata"
+                    )));
+                }
                 let dest = local_file(dir, path);
                 if let Some(parent) = dest.parent() {
                     fs::create_dir_all(parent).at(parent)?;

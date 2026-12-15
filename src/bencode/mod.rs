@@ -125,4 +125,24 @@ mod tests {
         let deep = format!("{}{}", "l".repeat(200), "e".repeat(200));
         assert!(decode(deep.as_bytes(), Limits::default()).is_err());
     }
+
+    #[test]
+    fn rejects_duplicate_keys_and_container_bombs() {
+        let dup_top = b"d4:infod4:name1:ae4:infod4:name1:bee";
+        assert!(decode(dup_top, Limits::default()).is_err());
+        assert!(info_span(dup_top, Limits::default()).is_err());
+
+        let dup_nested = b"d4:infod4:name1:a4:name1:bee";
+        assert!(decode(dup_nested, Limits::default()).is_err());
+        assert!(info_span(dup_nested, Limits::default()).is_err());
+
+        // >100k containers in <450 KB is rejected by the container cap.
+        let mut bomb = Vec::with_capacity(110_000 * 4);
+        bomb.push(b'l');
+        for _ in 0..100_005 {
+            bomb.extend_from_slice(b"de");
+        }
+        bomb.push(b'e');
+        assert!(decode(&bomb, Limits::default()).is_err());
+    }
 }

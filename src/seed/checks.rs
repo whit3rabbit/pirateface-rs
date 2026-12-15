@@ -13,6 +13,7 @@ use crate::error::{Error, Result};
 use crate::hf::HfClient;
 use crate::prompt::Ask;
 use crate::util::patterns::COMMIT_ANY;
+use crate::util::text::printable;
 
 pub const TERMS_VERSION: &str = "2026-09-18.2";
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -92,6 +93,12 @@ pub async fn check_hugging_face(
     let (mut matched, mut commit, mut hf_license) = (None, None, "-".to_owned());
     match hub::model(hf, repo, revision.as_deref()).await {
         Ok(m) => {
+            if m.private || m.gated {
+                return Err(Error::Refused(format!(
+                    "{repo} is {} on Hugging Face; refusing to submit it",
+                    if m.private { "private" } else { "gated" }
+                )));
+            }
             let lfs: BTreeMap<&String, &String> = m
                 .files
                 .iter()
@@ -107,21 +114,24 @@ pub async fn check_hugging_face(
             hf_license = hub::license_id(&m.card, licenses);
             let n = lfs.len() - bad.len() - missing.len();
             println!(
-                "    revision {}: {n}/{} LFS files match, license {hf_license}",
+                "    revision {}: {n}/{} LFS files match, license {}",
                 m.commit,
-                lfs.len()
+                lfs.len(),
+                printable(&hf_license)
             );
-            bad.iter().for_each(|p| println!("    MISMATCH  {p}"));
+            bad.iter()
+                .for_each(|p| println!("    MISMATCH  {}", printable(p)));
             missing
                 .iter()
-                .for_each(|p| println!("    not in torrent  {p}"));
+                .for_each(|p| println!("    not in torrent  {}", printable(p)));
             if n > 0 && bad.is_empty() {
                 matched = Some(format!("{n} of the {}", lfs.len()));
             }
             commit = Some(m.commit);
         }
         Err(e) => println!(
-            "    could not read it from Hugging Face ({e}); the review team will check by hand"
+            "    could not read it from Hugging Face ({}); the review team will check by hand",
+            printable(&e.to_string())
         ),
     }
     if hf_license == "-"

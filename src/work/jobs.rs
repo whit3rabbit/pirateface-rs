@@ -29,12 +29,21 @@ pub enum Polled {
 /// lease past the cap it was asked for, so the client refuses rather than stream gigabytes nobody
 /// asked for; the lease is kept to lapse on its own (given back, the same row comes straight back).
 pub fn job_size(job: &Job, max_bytes: Option<u64>) -> WorkResult<u64> {
-    let Some(total) = job.files.iter().map(|f| f.size).sum::<Option<u64>>() else {
-        return Err(WorkError::Oversize(format!(
-            "{}: the lease does not say how big its files are",
-            job.repo_id
-        )));
-    };
+    let mut total = 0u64;
+    for f in &job.files {
+        let Some(size) = f.size else {
+            return Err(WorkError::Oversize(format!(
+                "{}: the lease does not say how big its files are",
+                job.repo_id
+            )));
+        };
+        total = total.checked_add(size).ok_or_else(|| {
+            WorkError::Oversize(format!(
+                "{}: the lease file sizes overflow 64 bits",
+                job.repo_id
+            ))
+        })?;
+    }
     if let Some(cap) = max_bytes.filter(|c| *c > 0 && total > *c) {
         return Err(WorkError::Oversize(format!(
             "{} is {}, over the {:.0} GiB cap this run asked for: not downloaded. Raise --max-size, or leave it off, to take jobs this size",
@@ -62,7 +71,11 @@ async fn attempt(ctx: &Ctx, opts: &Opts, job: &Job, saved: Progress) -> WorkResu
             })?),
             false => None,
         };
-    let total = job.files.iter().filter_map(|f| f.size).sum();
+    let total = job
+        .files
+        .iter()
+        .filter_map(|f| f.size)
+        .fold(0u64, u64::saturating_add);
     let lease = Arc::new(Lease::new(
         ctx.site.clone(),
         &ctx.key,
@@ -174,7 +187,12 @@ pub async fn process_job(ctx: &Ctx, opts: &Opts, job: Job) -> WorkResult<Polled>
                 .get("infohash")
                 .and_then(|h| h.as_str())
                 .unwrap_or_default();
-            println!("    Already listed: {}/{} ({other})", ctx.api, job.repo_id);
+            println!(
+                "    Already listed: {}/{} ({})",
+                ctx.api,
+                job.repo_id,
+                crate::util::text::printable(other)
+            );
         } else {
             aligned(&[
                 ("listed", format!("{}/{}", ctx.api, job.repo_id)),

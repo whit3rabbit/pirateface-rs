@@ -9,7 +9,7 @@ use super::plan::{Plan, PlannedFile};
 use crate::api::{Entry, SiteAnswer, SiteClient};
 use crate::config::Config;
 use crate::error::{Error, Result};
-use crate::net::host_of;
+use crate::net::same_origin;
 use crate::torrent::{Magnet, TorrentFile, TorrentMeta};
 use crate::util::atomic::write_bytes;
 use crate::util::hash::Fingerprint;
@@ -44,19 +44,29 @@ impl SwarmContext {
             (Some(Fingerprint::GitSha1(_)), _) => {
                 (self.revision.as_deref() == Some(commit)).then_some(f)
             }
-            (None, _) => Some(f),
+            (None, None) => Some(f),
+            (None, Some(_)) => None,
         }
     }
 }
 
-/// Only the site's own host (or PF_API's) may be a web seed: a listing must not point us at other servers.
+/// Only the site's own origin (or https://pirateface.co) may be a web seed: a listing must not
+/// point us at other servers, ports, userinfo, or plaintext HTTP on pirateface.co.
 pub(crate) fn allowed_seed(url: &str, config: &Config) -> bool {
-    let ok_scheme = url.starts_with("https://")
-        || (url.starts_with("http://") && config.api.starts_with("http://"));
-    let host = host_of(url);
-    ok_scheme
-        && host.is_some()
-        && (host.as_deref() == Some("pirateface.co") || host == config.api_host())
+    let Ok(u) = url::Url::parse(url) else {
+        return false;
+    };
+    if !u.username().is_empty() || u.password().is_some() {
+        return false;
+    }
+    let is_pf = u.scheme() == "https"
+        && u.host_str()
+            .is_some_and(|h| h.eq_ignore_ascii_case("pirateface.co"))
+        && u.port_or_known_default() == Some(443);
+    let matches_api = url::Url::parse(&config.api)
+        .ok()
+        .is_some_and(|api| matches!(api.scheme(), "http" | "https") && same_origin(&u, &api));
+    is_pf || matches_api
 }
 
 async fn torrent_for(

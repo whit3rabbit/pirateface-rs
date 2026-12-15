@@ -1,6 +1,9 @@
 //! Origin label rendering for `pf origin`: one entry per (source, repo_or_tag).
 
+use std::collections::HashSet;
+
 use super::json::Json;
+use crate::util::text::printable;
 
 const SOURCES: [(&str, &str); 4] = [
     ("hf", "HF"),
@@ -12,7 +15,7 @@ const SOURCES: [(&str, &str); 4] = [
 /// e.g. "HF Qwen/Qwen3-8B + ModelScope Qwen/Qwen3-8B", or "No origin match". Sources print in a fixed
 /// order (HF first) whatever order the site sent the rows in.
 pub fn origin_label(rows: &[Json]) -> String {
-    let mut seen: Vec<(&str, &str)> = Vec::new();
+    let mut seen: HashSet<(&str, &str)> = HashSet::new();
     let mut labeled = Vec::new();
     for (source, label) in SOURCES {
         for row in rows {
@@ -26,11 +29,10 @@ pub fn origin_label(rows: &[Json]) -> String {
             let Some(repo) = row.get("repo_or_tag").and_then(Json::as_str) else {
                 continue;
             };
-            if repo.is_empty() || seen.contains(&(source, repo)) {
+            if repo.is_empty() || !seen.insert((source, repo)) {
                 continue;
             }
-            seen.push((source, repo));
-            labeled.push(format!("{label} {repo}"));
+            labeled.push(format!("{label} {}", printable(repo)));
         }
     }
     if labeled.is_empty() {

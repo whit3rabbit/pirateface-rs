@@ -179,17 +179,27 @@ pub async fn restore(a: RestoreCli) -> anyhow::Result<ExitCode> {
         })?;
         match outcome {
             Outcome::Restored { repo, infohash } => {
-                println!("restored: {n} -> {repo} ({infohash})")
+                println!(
+                    "restored: {n} -> {} ({})",
+                    pirateface::util::text::printable(&repo),
+                    pirateface::util::text::printable(&infohash)
+                )
             }
             Outcome::NotListed => println!("not listed: {n}"),
             Outcome::AlreadyHasMetadata => println!("already has metadata: {n}"),
             Outcome::AuthFailed(m) => anyhow::bail!("{m}"),
             Outcome::Failed(code, m) => {
-                println!("error ({code}): {n} - {m}");
+                println!(
+                    "error ({code}): {n} - {}",
+                    pirateface::util::text::printable(&m)
+                );
                 failures += 1;
             }
             Outcome::Unreadable(why) => {
-                println!("error (response unreadable): {n} - {why}");
+                println!(
+                    "error (response unreadable): {n} - {}",
+                    pirateface::util::text::printable(&why)
+                );
                 failures += 1;
             }
             Outcome::Unexpected => {

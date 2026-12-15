@@ -39,13 +39,16 @@ pub struct ClientOptions {
 }
 
 fn secs(name: &str, v: f64) -> BindResult<Duration> {
-    if v.is_finite() && v >= 0.0 {
-        Ok(Duration::from_secs_f64(v))
-    } else {
-        Err(BindError::invalid(format!(
+    if !v.is_finite() || v < 0.0 {
+        return Err(BindError::invalid(format!(
             "{name}: use a number of seconds, 0 or more"
-        )))
+        )));
     }
+    Duration::try_from_secs_f64(v).map_err(|_| {
+        BindError::invalid(format!(
+            "{name}: number of seconds is too large for a duration"
+        ))
+    })
 }
 
 fn folder(name: &str, v: &str) -> BindResult<PathBuf> {

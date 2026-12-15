@@ -238,23 +238,25 @@ impl Seeder<'_> {
             client.name()
         );
         for c in &kept {
+            let repo_shown = crate::util::text::printable(&c.repo);
             let q = c
                 .quant
                 .as_ref()
-                .map(|q| format!(" (quant {q})"))
+                .map(|q| format!(" (quant {})", crate::util::text::printable(q)))
                 .unwrap_or_default();
             println!(
-                "    {}{q}: {}/{} weight file(s), {} seeds, {} leechers",
-                c.repo, c.matched, c.total, c.seeders, c.leechers
+                "    {repo_shown}{q}: {}/{} weight file(s), {} seeds, {} leechers",
+                c.matched, c.total, c.seeders, c.leechers
             );
         }
         let mut trackers: Option<Vec<String>> = None;
         for c in &kept {
+            let repo_shown = crate::util::text::printable(&c.repo);
             if !self.ask.yes()
                 && !self
                     .ask
                     .line(
-                        &format!("==> Seed {} ({} seeds)? [y/N] ", c.repo, c.seeders),
+                        &format!("==> Seed {repo_shown} ({} seeds)? [y/N] ", c.seeders),
                         false,
                     )?
                     .to_lowercase()
@@ -318,7 +320,11 @@ impl Seeder<'_> {
             return Ok(());
         }
         std::fs::create_dir_all(&out).map_err(|e| Error::io(&out, e))?;
-        write_bytes(&out.join(format!("{}.torrent", c.meta.name)), &data, None)?;
+        write_bytes(
+            &out.join(format!("{}.torrent", c.meta.name)),
+            &data,
+            Some(0o600),
+        )?;
         let total: u64 = c
             .files
             .values()

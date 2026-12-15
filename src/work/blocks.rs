@@ -55,8 +55,14 @@ impl BlockSidecar {
     /// and drop anything after them.
     pub fn keep(&mut self, kept: &[(String, u64)]) -> std::io::Result<()> {
         self.flush()?;
-        self.file
-            .set_len(32 * kept.iter().map(|(_, n)| n).sum::<u64>())?;
+        let total = kept
+            .iter()
+            .try_fold(0u64, |acc, (_, n)| acc.checked_add(*n))
+            .and_then(|n| n.checked_mul(32))
+            .ok_or_else(|| {
+                std::io::Error::new(std::io::ErrorKind::InvalidInput, "block count overflow")
+            })?;
+        self.file.set_len(total)?;
         for (path, n) in kept {
             self.files.push((path.clone(), self.count, *n));
             self.count += n;

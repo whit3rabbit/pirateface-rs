@@ -3,16 +3,15 @@
 // C spellings (`pf_client`, `pf_event_cb`): these names are what the header shows.
 #![allow(non_camel_case_types)]
 
-use std::cell::RefCell;
-use std::ffi::{CStr, CString, c_char, c_void};
+use std::ffi::{CString, c_char, c_void};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::ptr;
-use std::sync::Arc;
 
-use pirateface_bindings_shared::{
-    BindError, BindResult, CancelHandle, ClientOptions, Core, EventData, Listener, RequestData,
+use pirateface_bindings_shared::{BindError, CancelHandle, ClientOptions, Core, RequestData};
+
+use crate::helpers::{
+    cancel, client, guard, last_error_ptr, listener, put_json, put_string, required, text,
 };
-use serde::Serialize;
 
 /// Success.
 pub const PF_OK: i32 = 0;
@@ -21,131 +20,18 @@ pub const PF_ERROR: i32 = 1;
 
 /// A client. Create with `pf_client_new`, free with `pf_client_free`. Safe to share across threads.
 pub struct pf_client {
-    core: Core,
+    pub(crate) core: Core,
 }
 
 /// A cancel token. Create with `pf_cancel_new`, free with `pf_cancel_free` once no call uses it.
 pub struct pf_cancel {
-    handle: CancelHandle,
+    pub(crate) handle: CancelHandle,
 }
 
 /// Receives one event as JSON (`kind`: plan, file_start, progress, fallback, file_done, note).
 /// Called from background threads, possibly several at once; `event_json` is valid only during the
 /// call. `user` is the pointer given with the callback.
 pub type pf_event_cb = Option<unsafe extern "C" fn(event_json: *const c_char, user: *mut c_void)>;
-
-thread_local! {
-    static LAST_ERROR: RefCell<Option<BindError>> = const { RefCell::new(None) };
-}
-
-fn set_error(e: BindError) {
-    LAST_ERROR.with(|l| *l.borrow_mut() = Some(e));
-}
-
-/// Run `f`, record its error for `pf_last_error`, and never let a panic unwind into C.
-fn guard(f: impl FnOnce() -> BindResult<()>) -> i32 {
-    LAST_ERROR.with(|l| *l.borrow_mut() = None);
-    match catch_unwind(AssertUnwindSafe(f)) {
-        Ok(Ok(())) => PF_OK,
-        Ok(Err(e)) => {
-            set_error(e);
-            PF_ERROR
-        }
-        Err(_) => {
-            set_error(BindError::new(
-                "other",
-                "internal error (panic) in pirateface",
-            ));
-            PF_ERROR
-        }
-    }
-}
-
-/// Text from C: NULL is `None`, anything else must be UTF-8.
-///
-/// # Safety
-/// `p` is NULL or a NUL-terminated string valid for the call.
-unsafe fn text<'a>(p: *const c_char, what: &str) -> BindResult<Option<&'a str>> {
-    if p.is_null() {
-        return Ok(None);
-    }
-    // SAFETY: the caller promises a NUL-terminated string that outlives the call.
-    let s = unsafe { CStr::from_ptr(p) };
-    s.to_str()
-        .map(Some)
-        .map_err(|_| BindError::invalid(format!("{what} is not UTF-8")))
-}
-
-/// # Safety
-/// As `text`; NULL is refused.
-unsafe fn required<'a>(p: *const c_char, what: &str) -> BindResult<&'a str> {
-    // SAFETY: forwarded from the caller.
-    unsafe { text(p, what) }?.ok_or_else(|| BindError::invalid(format!("{what} is NULL")))
-}
-
-fn c_string(s: String) -> BindResult<CString> {
-    CString::new(s).map_err(|_| BindError::new("other", "result contains a NUL byte"))
-}
-
-/// Write `value` as JSON to `*out`.
-///
-/// # Safety
-/// `out` is NULL or valid for one pointer write.
-unsafe fn put_json(out: *mut *mut c_char, value: &impl Serialize) -> BindResult<()> {
-    let json = serde_json::to_string(value)
-        .map_err(|e| BindError::new("other", format!("could not encode the result: {e}")))?;
-    // SAFETY: forwarded from the caller.
-    unsafe { put_string(out, json) }
-}
-
-/// # Safety
-/// `out` is NULL or valid for one pointer write.
-unsafe fn put_string(out: *mut *mut c_char, s: String) -> BindResult<()> {
-    if out.is_null() {
-        return Err(BindError::invalid("out is NULL"));
-    }
-    let c = c_string(s)?;
-    // SAFETY: checked non-NULL; the caller promises it is writable.
-    unsafe { *out = c.into_raw() };
-    Ok(())
-}
-
-/// # Safety
-/// `client` is NULL or a live `pf_client`.
-unsafe fn client<'a>(client: *const pf_client) -> BindResult<&'a pf_client> {
-    // SAFETY: the caller promises a live client or NULL.
-    unsafe { client.as_ref() }.ok_or_else(|| BindError::invalid("client is NULL"))
-}
-
-/// # Safety
-/// `cancel` is NULL or a live `pf_cancel`.
-unsafe fn cancel<'a>(cancel: *const pf_cancel) -> Option<&'a CancelHandle> {
-    // SAFETY: the caller promises a live token or NULL.
-    unsafe { cancel.as_ref() }.map(|c| &c.handle)
-}
-
-/// The C caller's `user` pointer, moved to runtime threads. The header documents that the callback
-/// (and so `user`) must be safe to call from any thread.
-#[derive(Clone, Copy)]
-struct UserPtr(*mut c_void);
-// SAFETY: see above; this crate never dereferences it, only hands it back to the C callback.
-unsafe impl Send for UserPtr {}
-// SAFETY: as for Send.
-unsafe impl Sync for UserPtr {}
-
-fn listener(cb: pf_event_cb, user: *mut c_void) -> Option<Listener> {
-    let cb = cb?;
-    let user = UserPtr(user);
-    Some(Arc::new(move |e: EventData| {
-        let Ok(json) = serde_json::to_string(&e) else {
-            return;
-        };
-        let Ok(c) = CString::new(json) else { return };
-        let u = user;
-        // SAFETY: a C function pointer the caller supplied, given a valid string for the call.
-        unsafe { cb(c.as_ptr(), u.0) };
-    }))
-}
 
 /// The library version, e.g. "0.2.0". Static: do not free.
 #[unsafe(no_mangle)]
@@ -157,13 +43,7 @@ pub extern "C" fn pf_version() -> *const c_char {
 /// call succeeded. Free with `pf_string_free`.
 #[unsafe(no_mangle)]
 pub extern "C" fn pf_last_error() -> *mut c_char {
-    LAST_ERROR.with(|l| {
-        l.borrow()
-            .as_ref()
-            .and_then(|e| serde_json::to_string(e).ok())
-            .and_then(|j| CString::new(j).ok())
-            .map_or(ptr::null_mut(), CString::into_raw)
-    })
+    catch_unwind(last_error_ptr).unwrap_or(ptr::null_mut())
 }
 
 /// Free a string this library returned. NULL is ignored.
@@ -174,7 +54,7 @@ pub extern "C" fn pf_last_error() -> *mut c_char {
 pub unsafe extern "C" fn pf_string_free(s: *mut c_char) {
     if !s.is_null() {
         // SAFETY: made by `CString::into_raw` here, and the caller frees it once.
-        drop(unsafe { CString::from_raw(s) });
+        let _ = catch_unwind(AssertUnwindSafe(|| drop(unsafe { CString::from_raw(s) })));
     }
 }
 
@@ -233,9 +113,12 @@ pub unsafe extern "C" fn pf_client_cancel_all(client: *const pf_client) {
 /// A new cancel token. Free with `pf_cancel_free`.
 #[unsafe(no_mangle)]
 pub extern "C" fn pf_cancel_new() -> *mut pf_cancel {
-    Box::into_raw(Box::new(pf_cancel {
-        handle: CancelHandle::new(),
-    }))
+    catch_unwind(|| {
+        Box::into_raw(Box::new(pf_cancel {
+            handle: CancelHandle::new(),
+        }))
+    })
+    .unwrap_or(ptr::null_mut())
 }
 
 /// Cancel every call this token was passed to. Safe from any thread, including a callback.
@@ -246,7 +129,7 @@ pub extern "C" fn pf_cancel_new() -> *mut pf_cancel {
 pub unsafe extern "C" fn pf_cancel_cancel(cancel: *const pf_cancel) {
     // SAFETY: forwarded from the caller.
     if let Some(c) = unsafe { cancel.as_ref() } {
-        c.handle.cancel();
+        let _ = catch_unwind(AssertUnwindSafe(|| c.handle.cancel()));
     }
 }
 
@@ -258,7 +141,7 @@ pub unsafe extern "C" fn pf_cancel_cancel(cancel: *const pf_cancel) {
 pub unsafe extern "C" fn pf_cancel_free(cancel: *mut pf_cancel) {
     if !cancel.is_null() {
         // SAFETY: made by `Box::into_raw` in `pf_cancel_new`, freed once.
-        drop(unsafe { Box::from_raw(cancel) });
+        let _ = catch_unwind(AssertUnwindSafe(|| drop(unsafe { Box::from_raw(cancel) })));
     }
 }
 
@@ -275,6 +158,9 @@ pub unsafe extern "C" fn pf_plan(
     out_json: *mut *mut c_char,
 ) -> i32 {
     guard(|| {
+        if out_json.is_null() {
+            return Err(BindError::invalid("out is NULL"));
+        }
         // SAFETY: forwarded from the caller (all four).
         let (c, req, h) = unsafe {
             (
@@ -284,7 +170,7 @@ pub unsafe extern "C" fn pf_plan(
             )
         };
         let plan = c.core.block_on(c.core.plan(req, h))?;
-        // SAFETY: forwarded from the caller.
+        // SAFETY: checked non-NULL above; forwarded from the caller.
         unsafe { put_json(out_json, &plan) }
     })
 }
@@ -304,6 +190,9 @@ pub unsafe extern "C" fn pf_download(
     out_json: *mut *mut c_char,
 ) -> i32 {
     guard(|| {
+        if out_json.is_null() {
+            return Err(BindError::invalid("out is NULL"));
+        }
         // SAFETY: forwarded from the caller.
         let (c, req, h) = unsafe {
             (
@@ -315,7 +204,7 @@ pub unsafe extern "C" fn pf_download(
         let out = c
             .core
             .block_on(c.core.download(req, listener(on_event, user), h))?;
-        // SAFETY: forwarded from the caller.
+        // SAFETY: checked non-NULL above; forwarded from the caller.
         unsafe { put_json(out_json, &out) }
     })
 }
@@ -338,6 +227,9 @@ pub unsafe extern "C" fn pf_get(
     out_path: *mut *mut c_char,
 ) -> i32 {
     guard(|| {
+        if out_path.is_null() {
+            return Err(BindError::invalid("out is NULL"));
+        }
         // SAFETY: forwarded from the caller.
         let (c, repo, rev, path, h) = unsafe {
             (
@@ -351,7 +243,7 @@ pub unsafe extern "C" fn pf_get(
         let local = c
             .core
             .block_on(c.core.get(repo, rev, path, listener(on_event, user), h))?;
-        // SAFETY: forwarded from the caller.
+        // SAFETY: checked non-NULL above; forwarded from the caller.
         unsafe { put_string(out_path, local) }
     })
 }
@@ -370,6 +262,9 @@ pub unsafe extern "C" fn pf_lookup(
     out_json: *mut *mut c_char,
 ) -> i32 {
     guard(|| {
+        if out_json.is_null() {
+            return Err(BindError::invalid("out is NULL"));
+        }
         // SAFETY: forwarded from the caller.
         let (c, repo, quant, h) = unsafe {
             (
@@ -380,7 +275,7 @@ pub unsafe extern "C" fn pf_lookup(
             )
         };
         let found = c.core.block_on(c.core.lookup(repo, quant, h))?;
-        // SAFETY: forwarded from the caller.
+        // SAFETY: checked non-NULL above; forwarded from the caller.
         unsafe { put_json(out_json, &found) }
     })
 }

@@ -48,15 +48,7 @@ pub struct Args {
 }
 
 fn work_name(value: &str) -> Result<String, String> {
-    let ok = (1..=24).contains(&value.len())
-        && value
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'));
-    if ok {
-        Ok(value.to_owned())
-    } else {
-        Err("use 1 to 24 letters, digits, dots, underscores or hyphens".into())
-    }
+    work::validate_name(value).map(|()| value.to_owned())
 }
 
 fn download_rate(value: &str) -> Result<f64, String> {

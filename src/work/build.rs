@@ -125,7 +125,11 @@ pub async fn build(ctx: &Ctx, job: &Job, args: BuildArgs) -> WorkResult<Built> {
         rate,
     } = args;
     let files = job.sorted_files();
-    let total: u64 = files.iter().filter_map(|f| f.size).sum();
+    let total = files
+        .iter()
+        .filter_map(|f| f.size)
+        .try_fold(0u64, u64::checked_add)
+        .ok_or_else(|| WorkError::Oversize("file sizes overflow 64 bits".into()))?;
     let plen = piece_length(total);
     let proofs = blocks.is_some();
     if threads > 1 && saved.partial.is_some() {
@@ -155,8 +159,12 @@ pub async fn build(ctx: &Ctx, job: &Job, args: BuildArgs) -> WorkResult<Built> {
             saved.done.len(),
             files.len()
         );
-        let reused = saved.done.iter().map(|f| f.size).sum::<u64>()
-            + saved.partial.as_ref().map_or(0, |p| p.offset);
+        let reused = saved
+            .done
+            .iter()
+            .map(|f| f.size)
+            .fold(0u64, u64::saturating_add)
+            .saturating_add(saved.partial.as_ref().map_or(0, |p| p.offset));
         lease.note(reused)?;
         progress.reuse(reused);
     }

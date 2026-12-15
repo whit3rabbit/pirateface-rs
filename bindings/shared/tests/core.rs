@@ -186,7 +186,18 @@ fn options_apply_and_refuse_bad_input() {
     assert_eq!(o.apply(&mut c).unwrap_err().code, "invalid");
     let o = ClientOptions::from_json(r#"{"stallTimeoutSecs": -1}"#).unwrap();
     assert_eq!(o.apply(&mut c).unwrap_err().code, "invalid");
+    let o = ClientOptions::from_json(r#"{"stallTimeoutSecs": 1e30}"#).unwrap();
+    assert_eq!(o.apply(&mut c).unwrap_err().code, "invalid");
+    let o = ClientOptions::from_json(r#"{"metadataTimeoutSecs": 1e30}"#).unwrap();
+    assert_eq!(o.apply(&mut c).unwrap_err().code, "invalid");
     assert!(ClientOptions::from_json("").is_ok());
+
+    let empty_local = RequestData {
+        repo: "org/tiny".into(),
+        local_dir: Some("   ".into()),
+        ..RequestData::default()
+    };
+    assert_eq!(empty_local.validate().unwrap_err().code, "invalid");
 }
 
 #[test]

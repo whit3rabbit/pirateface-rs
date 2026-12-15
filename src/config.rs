@@ -18,7 +18,7 @@ pub const MAX_TORRENT_BYTES: usize = 4_000_000;
 /// Below this a file is neither worth a per-file swarm nor identifiable by sha256.
 pub const MIN_FILE_BYTES: u64 = 1 << 20;
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct Config {
     /// Pirate Face base URL (`PF_API`).
     pub api: String,
@@ -274,6 +274,32 @@ impl Config {
     /// Cached .torrent files, by v1 infohash.
     pub fn torrents_dir(&self) -> PathBuf {
         self.cache_dir.join("torrents")
+    }
+}
+
+impl std::fmt::Debug for Config {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Config")
+            .field("api", &self.api)
+            .field("hf_endpoint", &self.hf_endpoint)
+            .field("hf_token", &self.hf_token.as_ref().map(|_| "<redacted>"))
+            .field("cache_dir", &self.cache_dir)
+            .field("hf_cache", &self.hf_cache)
+            .field("seeds_dir", &self.seeds_dir)
+            .field("metadata_timeout", &self.metadata_timeout)
+            .field("stall_timeout", &self.stall_timeout)
+            .field("pf_only_stall_timeout", &self.pf_only_stall_timeout)
+            .field("upload_rate", &self.upload_rate)
+            .field("download_rate", &self.download_rate)
+            .field("no_upload", &self.no_upload)
+            .field("no_dht", &self.no_dht)
+            .field("hf_first", &self.hf_first)
+            .field("no_rescue", &self.no_rescue)
+            .field("disabled", &self.disabled)
+            .field("use_swarm", &self.use_swarm)
+            .field("listen_addr", &self.listen_addr)
+            .field("quiet", &self.quiet)
+            .finish()
     }
 }
 

@@ -15,6 +15,35 @@ use crate::util::patterns::is_hex;
 
 /// The longest trust-index line read; real rows are a few hundred bytes.
 const MAX_LINE: u64 = 4 << 20;
+/// Cap total decompressed bytes read from a single trust-index.jsonl.gz (1 GiB).
+const MAX_INDEX_BYTES: u64 = 1 << 30;
+/// Cap total retained rows in memory from an offline trust index.
+const MAX_ROWS: usize = 100_000;
+
+struct LimitedReader<R> {
+    inner: R,
+    remaining: u64,
+}
+
+impl<R: Read> Read for LimitedReader<R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let cap = buf
+            .len()
+            .min(usize::try_from(self.remaining).unwrap_or(usize::MAX));
+        if cap == 0 {
+            let mut one = [0u8; 1];
+            if self.inner.read(&mut one)? > 0 {
+                return Err(std::io::Error::other(
+                    "trust index exceeds decompressed size limit",
+                ));
+            }
+            return Ok(0);
+        }
+        let n = self.inner.read(&mut buf[..cap])?;
+        self.remaining -= n as u64;
+        Ok(n)
+    }
+}
 
 /// Drop the rest of an over-long line without buffering it.
 fn skip_line(r: &mut impl BufRead) -> std::io::Result<()> {
@@ -63,9 +92,13 @@ pub fn load_index(
             bytes_repr(&magic)
         )));
     }
-    let mut reader = BufReader::new(MultiGzDecoder::new(Cursor::new(magic).chain(file)));
+    let mut reader = BufReader::new(LimitedReader {
+        inner: MultiGzDecoder::new(Cursor::new(magic).chain(file)),
+        remaining: MAX_INDEX_BYTES,
+    });
     let mut buf = Vec::new();
-    for i in 0.. {
+    let mut kept = 0usize;
+    for i in 0u64.. {
         buf.clear();
         // Bounded: a crafted gzip can inflate to one endless line. Python reads it whole.
         let read = (&mut reader)
@@ -106,6 +139,12 @@ pub fn load_index(
         }
         let digest = digest.to_ascii_lowercase();
         if wanted.contains(&digest) {
+            if kept >= MAX_ROWS {
+                return Err(Error::Unreadable(
+                    "trust index matched more than maximum allowed rows".into(),
+                ));
+            }
+            kept += 1;
             rows.entry(digest).or_default().push(obj);
         }
     }

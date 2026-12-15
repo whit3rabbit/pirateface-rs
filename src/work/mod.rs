@@ -29,7 +29,7 @@ pub use checkpoint::{DoneFile, Partial, Progress, load_progress};
 pub use errors::WorkError;
 pub use job::Job;
 pub use runner::{LEASE_HELD_PAUSE, WORK_BACKOFF_MAX, WORK_BACKOFF_MIN};
-pub use state::Lane;
+pub use state::{Lane, validate_name};
 
 use crate::account;
 use crate::api::SiteClient;
@@ -173,6 +173,9 @@ pub async fn run_consented(
     opts: WorkOptions,
     hooks: Hooks,
 ) -> Result<u8> {
+    if let Some(name) = opts.name.as_deref() {
+        validate_name(name).map_err(|e| Error::Invalid(format!("--name: {e}")))?;
+    }
     let lane = match opts.state_dir {
         Some(dir) => Lane {
             dir,

@@ -9,7 +9,8 @@ use crate::config::{Env, env_text, process_env};
 use crate::error::{Error, Result};
 use crate::torrent::hybrid::{self, Built};
 use crate::util::atomic::write_bytes;
-use crate::util::paths::repo_folder;
+use crate::util::paths::{repo_folder, unsafe_here};
+use crate::util::patterns::is_repo;
 
 pub const MAX_HASHING_THREADS: usize = 256;
 
@@ -103,6 +104,11 @@ pub struct SubmitArgs {
 
 impl Seeder<'_> {
     pub async fn submit_new(&self, a: SubmitArgs) -> Result<()> {
+        if !is_repo(&a.repo) {
+            return Err(Error::Refused(
+                "the repo must look like author/model".into(),
+            ));
+        }
         let (site, api) = (self.dl.site(), self.dl.config().api.clone());
         checks::check_client_version(site).await?;
         if !a.direct {
@@ -118,6 +124,11 @@ impl Seeder<'_> {
             .name
             .clone()
             .unwrap_or_else(|| a.repo.split('/').nth(1).unwrap_or(&a.repo).to_owned());
+        if name.contains('/') || unsafe_here(&name).is_some() {
+            return Err(Error::Refused(
+                "the torrent name cannot leave its folder".into(),
+            ));
+        }
         let out = a
             .out
             .clone()
@@ -142,7 +153,8 @@ impl Seeder<'_> {
                 .await
                 .map_err(|e| Error::Other(e.to_string()))??;
         let torrent_path = out.join(format!("{name}.torrent"));
-        write_bytes(&torrent_path, &built.torrent, None)?;
+        let mode = a.key.as_ref().map(|_| 0o600);
+        write_bytes(&torrent_path, &built.torrent, mode)?;
         let licenses = hub::licenses_or_fail(site).await?;
         let check = if a.direct {
             println!("==> Direct listing: skipping the Hugging Face check");

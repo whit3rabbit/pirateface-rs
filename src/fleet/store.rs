@@ -13,7 +13,7 @@ use serde_json::Value;
 
 use crate::error::{Error, Result};
 use crate::util::atomic::write_bytes;
-use crate::util::paths::unsafe_path;
+use crate::util::paths::unsafe_here;
 
 pub const MANIFEST: &str = "state.json";
 
@@ -120,9 +120,7 @@ pub fn evictable(entries: &[HeldFile], evict: &[String]) -> Vec<HeldFile> {
 /// the folder by itself (empty parts, `.`, `..`, backslashes, absolute paths): such an entry was not
 /// written by this command and is never touched.
 pub fn file_path(fleet_dir: &Path, entry: &HeldFile) -> Option<PathBuf> {
-    if unsafe_path(&entry.torrent_name, false).is_some()
-        || unsafe_path(&entry.path, false).is_some()
-    {
+    if unsafe_here(&entry.torrent_name).is_some() || unsafe_here(&entry.path).is_some() {
         return None;
     }
     let mut p = fleet_dir.to_path_buf();

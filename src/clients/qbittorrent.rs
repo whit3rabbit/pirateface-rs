@@ -9,6 +9,15 @@ use serde_json::Value;
 use super::{Entry, Named, Recheck, multipart};
 use crate::config::{Env, env_text, process_env};
 use crate::error::{Error, Result};
+use crate::util::patterns::is_hex;
+
+pub(super) fn valid_hash(hash: &str) -> Result<&str> {
+    if is_hex(hash, 40) || is_hex(hash, 64) {
+        Ok(hash)
+    } else {
+        Err(Error::Invalid("invalid torrent infohash".into()))
+    }
+}
 
 pub struct QBittorrent {
     http: Client,
@@ -127,6 +136,7 @@ impl QBittorrent {
     }
 
     pub async fn trackers(&self, hash: &str) -> Result<Vec<String>> {
+        let hash = valid_hash(hash)?;
         let v = self.json(&format!("torrents/trackers?hash={hash}")).await?;
         Ok(v.as_array()
             .into_iter()
@@ -168,11 +178,13 @@ impl QBittorrent {
 
     /// The .torrent of a torrent in the client (qBittorrent 4.5 or later).
     pub async fn export(&self, hash: &str) -> Result<Vec<u8>> {
+        let hash = valid_hash(hash)?;
         self.call(&format!("torrents/export?hash={hash}"), Body::None)
             .await
     }
 
     async fn start(&self, hash: &str) -> Result<()> {
+        let hash = valid_hash(hash)?;
         // torrents/start replaced torrents/resume in qBittorrent 5.0; 404 means the older build.
         match self
             .call("torrents/start", Body::Form(&[("hashes", hash)]))
@@ -324,6 +336,7 @@ impl QBittorrent {
 
     /// Remove a torrent, keeping its files.
     pub async fn remove(&self, hash: &str) -> Result<()> {
+        let hash = valid_hash(hash)?;
         self.call(
             "torrents/delete",
             Body::Form(&[("hashes", hash), ("deleteFiles", "false")]),
@@ -334,7 +347,7 @@ impl QBittorrent {
 
     /// Seed past the queue limit. qBittorrent ids a v2 torrent by its v2 hash cut to 40 digits.
     pub async fn force_start(&self, v2: &str) -> Result<()> {
-        let id = &v2[..v2.len().min(40)];
+        let id = &valid_hash(v2)?[..40];
         self.call(
             "torrents/setForceStart",
             Body::Form(&[("hashes", id), ("value", "true")]),

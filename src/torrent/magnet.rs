@@ -4,6 +4,7 @@ use percent_encoding::{NON_ALPHANUMERIC, percent_decode_str, utf8_percent_encode
 
 use crate::error::{Error, Result};
 use crate::util::patterns::{is_hex, is_repo};
+use crate::util::text::printable;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Magnet {
@@ -28,7 +29,9 @@ pub const NOT_A_TARGET: &str = "is neither a repo id (author/model), a valid mag
 impl Target {
     pub fn parse(s: &str) -> Result<Self> {
         let t = s.trim();
-        if t.len() >= 8 && t[..8].eq_ignore_ascii_case("magnet:?") {
+        if t.get(..8)
+            .is_some_and(|p| p.eq_ignore_ascii_case("magnet:?"))
+        {
             return Magnet::parse(t).map(Target::Magnet);
         }
         if is_hex(t, 40) {
@@ -46,7 +49,7 @@ impl Target {
         if is_repo(t) {
             return Ok(Target::Repo(t.to_owned()));
         }
-        Err(Error::Invalid(format!("{s} {NOT_A_TARGET}")))
+        Err(Error::Invalid(format!("{} {NOT_A_TARGET}", printable(s))))
     }
 }
 
@@ -85,7 +88,7 @@ pub fn btih_hex(digest: &str) -> Option<String> {
 impl Magnet {
     /// Parse a magnet URI. At least one infohash (v1 or v2) must be present.
     pub fn parse(uri: &str) -> Result<Self> {
-        let bad = || Error::Invalid(format!("{uri} {NOT_A_TARGET}"));
+        let bad = || Error::Invalid(format!("{} {NOT_A_TARGET}", printable(uri)));
         let query = uri
             .get(8..)
             .filter(|_| uri[..8].eq_ignore_ascii_case("magnet:?"))
