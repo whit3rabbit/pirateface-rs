@@ -59,6 +59,8 @@ st -n '0\.[0-9]+\.[0-9]+|0\.[0-9]+"|1\.100' README.md
 - `.github/workflows/release.yml`: its checks should still match the AGENTS.md command list. It does
   not run `cargo deny`, the MSRV check, `cargo package` or the `--help` smoke run, so those are covered
   only by CI on `master` and by the local run in step 6.
+- A new release target goes in the `build` matrix, `packaging/homebrew/pirateface.rb`, the `homebrew`
+  job's `sed` list, and `install.sh` / `install.ps1` if they should offer it.
 - Changes to either workflow need the maintainer's approval (AGENTS.md, "Ask first").
 
 ## 6. Run the checks locally
@@ -107,25 +109,37 @@ git tag -a "v$V" -m "v$V"
 git push origin "v$V"
 ```
 
-The `Release` workflow then runs the checks again from the tagged sources and runs `cargo publish`. It
-needs `CARGO_REGISTRY_TOKEN` as a secret of the `crates-io` environment (or the repository). If the
-environment has required reviewers, approve the run in the Actions tab.
+The `Release` workflow then, from the tagged sources:
 
-## 9. Make the GitHub release
+1. `verify`: checks the tag, the CHANGELOG section and runs the checks.
+2. `build`: binaries for macOS (arm64, x86_64), Linux (x86_64, arm64; static musl) and Windows (x64),
+   each run once with `--version`, plus `pirateface_X.Y.Z_{amd64,arm64}.deb`.
+3. `publish`: `cargo publish`, only after every build passed. Needs `CARGO_REGISTRY_TOKEN` as a secret of
+   the `crates-io` environment (or the repository). If the environment has required reviewers, approve
+   the run in the Actions tab.
+4. `github`: the GitHub release, with this version's CHANGELOG section as notes, every archive and
+   `.deb`, `SHA256SUMS` (which `install.sh` and `install.ps1` check) and a build provenance attestation.
+   A version with a `-` (such as `X.Y.Z-rc.1`) is marked as a pre-release.
+5. `homebrew`: renders `packaging/homebrew/pirateface.rb` with the published checksums and pushes it to
+   `whit3rabbit/homebrew-tap` as `Formula/pirateface.rb`. Needs `HOMEBREW_TAP_TOKEN` (write access to the
+   tap); without it the step is skipped with a notice. Pre-releases are skipped.
 
-The workflow publishes to crates.io only; it does not create a GitHub release. Once the publish has
-succeeded, make one from the CHANGELOG section for this version:
+## 9. Check the GitHub release and installers
+
+The workflow makes the GitHub release; do not create one by hand first, or the upload step edits it.
+Once the run is green:
 
 ```bash
-awk -v v="$V" 'index($0, "## [" v "]") == 1 {p=1; next} p && /^## / {exit} p' CHANGELOG.md > "/tmp/notes-$V.md"
+gh release view "v$V"
 ```
 
 ```bash
-gh release create "v$V" --verify-tag --title "v$V" --notes-file "/tmp/notes-$V.md"
+brew update && brew install whit3rabbit/tap/pirateface && pf --version
 ```
 
-`--verify-tag` stops `gh` from creating a fresh tag from the default branch if the pushed one is missing.
-Add `--prerelease` for a pre-release version such as `X.Y.Z-rc.1`.
+```bash
+PF_INSTALL_DIR="$(mktemp -d)" sh install.sh
+```
 
 ## 10. After the release
 
@@ -136,8 +150,10 @@ Add `--prerelease` for a pre-release version such as `X.Y.Z-rc.1`.
 
 ## If something goes wrong
 
-- **Workflow failed before `cargo publish`** (tag mismatch, failing check): nothing reached crates.io.
-  Fix it on `master`, then move the tag with the maintainer's OK (`git push origin :refs/tags/vX.Y.Z`,
-  retag, push again).
+- **Workflow failed before `cargo publish`** (tag mismatch, failing check, a platform that did not
+  build): nothing reached crates.io. Fix it on `master`, then move the tag with the maintainer's OK
+  (`git push origin :refs/tags/vX.Y.Z`, retag, push again).
+- **Failed after `cargo publish`** (`github` or `homebrew`): the crate is out, so do not move the tag.
+  Re-run the failed jobs from the Actions tab; they reuse the uploaded build artifacts.
 - **Bad version already on crates.io**: it cannot be replaced. `cargo yank --version X.Y.Z` stops new
   dependents from picking it, then release a fixed patch version. Note the yank in CHANGELOG.md.

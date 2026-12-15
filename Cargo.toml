@@ -9,7 +9,7 @@ readme = "README.md"
 repository = "https://github.com/whit3rabbit/pirateface-rs"
 keywords = ["huggingface", "bittorrent", "models", "download", "torrent"]
 categories = ["command-line-utilities", "network-programming"]
-exclude = ["/.github", "/scripts", "/tests/fixtures/large", "/bindings"]
+exclude = ["/.github", "/scripts", "/tests/fixtures/large", "/bindings", "/packaging", "/install.sh", "/install.ps1"]
 
 # docs.rs shows every feature, including the `blocking` client.
 [package.metadata.docs.rs]

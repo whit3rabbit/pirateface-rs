@@ -6,6 +6,14 @@ version the Pirate Face site accepts (`/api/cli`).
 
 ## [Unreleased]
 
+### Added
+
+- Prebuilt release binaries for macOS (Apple silicon, Intel), Linux (x86_64, arm64; static, any
+  distribution) and Windows (x64), with `SHA256SUMS` and build provenance on each GitHub release.
+- Install with Homebrew (`brew install whit3rabbit/tap/pirateface`), a `.deb` package (amd64, arm64),
+  `install.sh` for Linux and macOS (`curl ... | sh`) or `install.ps1` for Windows. Both scripts check the
+  download against `SHA256SUMS` before installing.
+
 ### Changed
 
 - Torrents of a repo at a commit are now named `<org>--<repo>@<commit_12>` (Canonical Packing Standard

@@ -64,6 +64,7 @@ a `pf <cmd> --help` smoke run and an MSRV job. MSRV is 1.100: check it with
 | `src/cli/` | clap definitions and command wiring (feature `cli`). Keep logic in the library |
 | `bindings/` | Workspace crates for other languages (`shared`, `uniffi`, `node`, `c`). See `bindings/README.md` |
 | `tests/` | Integration tests. `tests/common/mod.rs` builds a `Config` aimed at mock servers |
+| `packaging/`, `install.sh`, `install.ps1` | Homebrew formula template, `.deb` builder, and the install scripts that fetch release binaries (`.github/workflows/release.yml` builds them) |
 
 ## Rules
 
@@ -150,8 +151,9 @@ Don't weaken these without an explicit decision from the maintainer:
 - Commit only when asked. Don't commit `target/`, scratch output, keys or `.env` files.
 - The crate version tracks the site's minimum client version (`/api/cli` `minVersion`); bump it only
   on request.
-- A pushed `vX.Y.Z` tag publishes to crates.io (`.github/workflows/release.yml`), and a published
-  version cannot be replaced. Never create or push tags unless asked. **Read
+- A pushed `vX.Y.Z` tag publishes to crates.io, the GitHub release and the Homebrew tap
+  (`.github/workflows/release.yml`), and a published version cannot be replaced. Never create or push
+  tags unless asked. **Read
   [docs/RELEASE.md](docs/RELEASE.md) before bumping the version, tagging or making a GitHub release**:
   it covers the crate, README, CHANGELOG and CI updates, the checks (including
   `cargo publish --dry-run --locked`) and the GitHub release.

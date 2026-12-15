@@ -14,11 +14,44 @@ like `hf download`). Known differences are listed under [Differences from the Py
 
 ## Install
 
+Every method installs two names for the same program, `pf` and `pirateface`.
+
+**Cargo** (any platform with Rust 1.100 or newer):
+
 ```bash
 cargo install pirateface-rs
 ```
 
-This installs two names for the same binary, `pf` and `pirateface`.
+**Homebrew** (macOS, Linux):
+
+```bash
+brew install whit3rabbit/tap/pirateface
+```
+
+**Linux or macOS, prebuilt binary** (installs to `~/.local/bin`, no sudo):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/whit3rabbit/pirateface-rs/master/install.sh | sh
+```
+
+**Windows** (PowerShell; installs to `%LOCALAPPDATA%\Programs\pirateface` and adds it to your PATH):
+
+```powershell
+irm https://raw.githubusercontent.com/whit3rabbit/pirateface-rs/master/install.ps1 | iex
+```
+
+**Debian, Ubuntu**: download `pirateface_<version>_amd64.deb` (or `_arm64.deb`) from the
+[latest release](https://github.com/whit3rabbit/pirateface-rs/releases/latest), then:
+
+```bash
+sudo apt install ./pirateface_*.deb
+```
+
+Both install scripts check the download against the release's `SHA256SUMS` and install nothing on a
+mismatch. `PF_INSTALL_VERSION=X.Y.Z` picks a release other than the latest; `PF_INSTALL_DIR` picks
+the folder. Release binaries are built for macOS (Apple silicon, Intel), Linux (x86_64, arm64; static,
+any distribution) and Windows (x64), and each release carries build provenance
+(`gh attestation verify <file> -R whit3rabbit/pirateface-rs`).
 
 ## CLI
 
@@ -255,8 +288,11 @@ written for coding agents and works as a contributor guide too.
 ### Releasing
 
 Pushing a tag `vX.Y.Z` that equals the version in `Cargo.toml` runs `.github/workflows/release.yml`:
-format, clippy, line limit and tests (a subset of CI), then `cargo publish`. It needs a crates.io API token stored as the
-`CARGO_REGISTRY_TOKEN` secret of the `crates-io` environment (or as a repository secret).
+format, clippy, line limit and tests (a subset of CI), release binaries and `.deb` packages for every
+platform, `cargo publish`, a GitHub release with `SHA256SUMS`, and the Homebrew formula in
+`whit3rabbit/homebrew-tap`. It needs a crates.io API token stored as the `CARGO_REGISTRY_TOKEN` secret
+of the `crates-io` environment (or as a repository secret), and `HOMEBREW_TAP_TOKEN` (write access to
+the tap) for the formula; without it the tap step is skipped.
 
 A published version cannot be replaced, so follow [docs/RELEASE.md](docs/RELEASE.md) before tagging.
 
