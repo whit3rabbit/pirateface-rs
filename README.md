@@ -1,4 +1,29 @@
-# pirateface-rs
+<h1 align="center">pirateface-rs</h1>
+
+<p align="center">
+  <a href="https://github.com/whit3rabbit/pirateface-rs/actions/workflows/ci.yml"><img src="https://github.com/whit3rabbit/pirateface-rs/actions/workflows/ci.yml/badge.svg" alt="CI status"></a>
+  <a href="https://crates.io/crates/pirateface-rs"><img src="https://img.shields.io/crates/v/pirateface-rs?color=ff9f0a" alt="Version on crates.io"></a>
+  <a href="https://docs.rs/pirateface-rs"><img src="https://img.shields.io/docsrs/pirateface-rs?label=docs.rs" alt="API documentation"></a>
+  <a href="Cargo.toml"><img src="https://img.shields.io/badge/rust-1.100%2B-ffd31e" alt="Rust 1.100 or newer"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-4c9e82" alt="MIT license"></a>
+</p>
+
+<p align="center">
+  <img src="assets/preview.png" width="820" alt="pf preview showing the unofficial Pirate Face logo beside a simulated Qwen3-8B download at 64% over BitTorrent">
+</p>
+
+<p align="center">
+  <a href="#install">Install</a> ·
+  <a href="#quick-start">Quick start</a> ·
+  <a href="#common-tasks">Common tasks</a> ·
+  <a href="#more-commands">More commands</a> ·
+  <a href="#library">Library</a> ·
+  <a href="#other-languages">Other languages</a><br>
+  <a href="#security">Security</a> ·
+  <a href="#development">Development</a> ·
+  <a href="#license">License</a> ·
+  <a href="#differences-from-the-python-client">Differences from the Python client</a>
+</p>
 
 > **Unofficial.** This is a community Rust port of the Python
 > [`pirateface_cli`](https://github.com/pirateface/pirateface_cli). It is not made, endorsed or supported
@@ -11,11 +36,6 @@ find them.
 
 The CLI follows the Python client's commands, flags, messages and exit codes (`pf download` behaves
 like `hf download`). Known differences are listed under [Differences from the Python client](#differences-from-the-python-client).
-
-**Contents:** [Install](#install) · [Quick start](#quick-start) · [Common tasks](#common-tasks) ·
-[More commands](#more-commands) · [Library](#library) · [Other languages](#other-languages) ·
-[Security](#security) · [Development](#development) ·
-[Differences from the Python client](#differences-from-the-python-client)
 
 ## Install
 
@@ -345,6 +365,11 @@ Parity target: upstream `pirateface_cli` at commit `9c5c4e1` (0.3.2, 2026-12-15)
   infohash. v2-only swarms run only in an external client (qBittorrent or spill).
 - Modes Python limits to qBittorrent (`--from-cache`, `--upgrade`, per-file swarms, `index --add`) also
   work with spill.
+- `pf preview` shows an offline demo. `pf download org/model` shows a live Bubble Tea dashboard
+  by default on interactive stderr. Use `--no-tui` for individual progress bars.
+  At 68 columns and 18 rows the logo appears beside the model, byte progress,
+  active sources and file counts. Narrower windows use a compact view. Set `NO_COLOR=1` for ASCII.
+  Redirected stderr and quiet mode keep their usual behavior.
 - `pf download` adds `--max-workers N` (files at once, default 8, or `PF_MAX_WORKERS`) and `-q/--quiet`.
 - Downloads are fsynced before they are placed in the cache (Python does not; `PF_NO_FSYNC=1` skips it),
   and a large file can be fetched over several connections (`PF_CONNECTIONS`). See Speed settings.
@@ -372,7 +397,7 @@ Parity target: upstream `pirateface_cli` at commit `9c5c4e1` (0.3.2, 2026-12-15)
 - No one-time star hint, so `PF_NO_STAR_HINT` has nothing to turn off.
 - `pf seed`, `pf submit` and `pf seed --upgrade` show a progress bar while hashing the torrent (Python
   prints nothing between "Hashing and creating the torrent" and the result).
-- `pf download` draws a bar per file, colored by source, under a total for the repo (Python draws one
+- `pf download --no-tui` draws a bar per file, colored by source, under a total for the repo (Python draws one
   uncolored bar per repo). Without ANSI styling both draw ASCII bars. pf also turns styling off for
   `CLICOLOR=0`, which Python ignores.
 - Paths a site job or torrent supplies are checked before use (`pf work`, `pf keep`), and malformed

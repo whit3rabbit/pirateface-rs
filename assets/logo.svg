@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 460 460" width="460" height="460" role="img" aria-labelledby="title">
+  <title id="title">Winking Pirate Face wearing a skull and crossbones hat</title>
+  <defs>
+    <radialGradient id="blush">
+      <stop stop-color="#ff970e"/>
+      <stop offset="1" stop-color="#ff970e" stop-opacity="0"/>
+    </radialGradient>
+    <path id="face" d="M91 350C91 279 119 175 225 175S363 266 367 350C370 387 287 407 229 407S87 387 91 350Z"/>
+    <clipPath id="edge"><use href="#face"/></clipPath>
+    <path id="bone" d="M202 144L252 166Q258 163 260 168L264 176Q265 184 258 181L254 177L204 155Q199 157 197 151L194 145Q194 139 199 139Z"/>
+  </defs>
+  <rect width="460" height="460" fill="#1d1d20"/>
+  <use href="#face" fill="#ffd31e"/>
+  <g clip-path="url(#edge)" fill="#393a44">
+    <path d="M141 208Q271 279 359 252L352 239Q277 260 158 197Z"/>
+    <path d="M239 249Q239 214 276 215Q317 215 317 248C317 305 241 306 239 249Z"/>
+    <path d="M157 253Q180 256 203 268Q183 267 161 276" stroke="#393a44" stroke-width="11" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+    <g fill="url(#blush)">
+      <circle cx="144" cy="314" r="38"/><circle cx="315" cy="314" r="38"/>
+    </g>
+    <path fill="#ff333e" d="M156 316Q151 293 178 300C201 307 255 307 280 300Q308 293 303 316C282 382 178 382 156 316Z"/>
+  </g>
+  <path fill="#393a44" stroke="#ff9f0a" stroke-width="8" stroke-linejoin="round" d="M126 225C97 210 77 190 86 169C92 153 133 147 153 122C176 92 194 71 229 71S284 94 305 122C326 148 368 154 373 170C380 194 355 212 333 225C284 170 178 170 126 225Z"/>
+  <g fill="white">
+    <use href="#bone"/><use href="#bone" transform="translate(458 0) scale(-1 1)"/>
+    <path d="M219 132C201 132 198 96 229 96S258 132 239 132V138Q239 142 235 142H223Q219 142 219 138Z"/>
+  </g>
+  <g fill="#393a44">
+    <circle cx="221" cy="117" r="5.5"/><circle cx="238" cy="117" r="5.5"/>
+    <path d="M229 124L233 130H225Z"/>
+  </g>
+</svg>

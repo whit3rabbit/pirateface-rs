@@ -20,7 +20,7 @@ default = ["cli", "torrent"]
 # In-process BitTorrent engine (librqbit). Without it, downloads use the Pirate Face web seed and Hugging Face.
 torrent = ["dep:librqbit"]
 # The `pf` / `pirateface` binaries.
-cli = ["dep:clap", "dep:anyhow", "dep:tracing-subscriber", "dep:indicatif", "dep:rpassword"]
+cli = ["dep:clap", "dep:anyhow", "dep:tracing-subscriber", "dep:indicatif", "dep:rpassword", "dep:bubbletea-rs"]
 # Synchronous facade over a private tokio runtime.
 blocking = []
 
@@ -76,6 +76,7 @@ anyhow = { version = "1", optional = true }
 indicatif = { version = "0.18", optional = true }
 tracing-subscriber = { version = "0.3", features = ["env-filter"], optional = true }
 rpassword = { version = "7.5", optional = true }
+bubbletea-rs = { version = "0.0.9", optional = true }
 
 # A plain fsync(2): on Apple systems std's sync_all is a full drive flush (util/durable.rs).
 # Already in the tree through fs4 and tempfile.

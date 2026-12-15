@@ -8,9 +8,11 @@ version the Pirate Face site accepts (`/api/cli`).
 
 ### Added
 
+- `pf download` now shows a dashboard by default on interactive terminals. Use `--no-tui` for
+  individual progress bars or `pf preview` for an offline demo. Result paths still go to stdout.
 - `pf seed`, `pf submit` and `pf seed --upgrade` show a byte progress bar on stderr while they hash the
   torrent (only on a terminal, and not under `PF_QUIET`).
-- `pf download` shows a `total` bar above the per-file bars: bytes left to fetch and files done. Files
+- `pf download --no-tui` shows a `total` bar above the per-file bars: bytes left to fetch and files done. Files
   already in the cache count as done without counting as downloaded, so the rate and ETA stay honest.
 - Library: `hybrid::Options::on_bytes` reports bytes as they are hashed, and `Seeder::progress` takes a
   `work::WorkProgress` for the torrent builds it runs.
