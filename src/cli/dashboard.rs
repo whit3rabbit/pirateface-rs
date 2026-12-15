@@ -1,8 +1,8 @@
-//! Bubble Tea owns the view. Indicatif draws it inline on stderr alongside retry notes.
+//! `Transfer` turns download events into the dashboard text. Indicatif draws it inline on stderr
+//! alongside retry notes.
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
-use bubbletea_rs::{Cmd, Model, Msg, Terminal, TerminalInterface, WindowSizeMsg};
 use indicatif::{MultiProgress, ProgressBar, ProgressStyle};
 use pirateface::download::{Event, Source};
 use pirateface::util::{size::human, text::printable};
@@ -43,50 +43,45 @@ fn clip(text: &str, width: usize) -> String {
     out
 }
 
-impl Model for Transfer {
-    fn init() -> (Self, Option<Cmd>) {
-        (Self::default(), None)
+impl Transfer {
+    fn resize(&mut self, width: u16, height: u16) {
+        self.width = usize::from(width);
+        self.height = usize::from(height);
     }
 
-    fn update(&mut self, msg: Msg) -> Option<Cmd> {
-        if let Some(size) = msg.downcast_ref::<WindowSizeMsg>() {
-            self.width = usize::from(size.width);
-            self.height = usize::from(size.height);
-        } else if let Ok(event) = msg.downcast::<Event>() {
-            match *event {
-                Event::Plan {
-                    repo,
-                    files,
-                    bytes,
-                    commit,
-                    ..
-                } => {
-                    self.name = repo;
-                    self.files = files;
-                    self.bytes = bytes;
-                    self.revision = commit;
-                }
-                Event::FileStart { path, source, size } => {
-                    self.unknown |= size.is_none();
-                    self.active.insert(path, (source, 0));
-                }
-                Event::Progress { path, done, .. } => {
-                    if let Some((_, count)) = self.active.get_mut(&path) {
-                        *count = done;
-                    }
-                }
-                Event::Fallback { path, .. } => {
-                    self.active.remove(&path);
-                }
-                Event::FileDone { path, size, .. } => {
-                    self.active.remove(&path);
-                    self.verified = self.verified.saturating_add(size);
-                    self.completed += 1;
-                }
-                Event::Note(_) => {}
+    fn update(&mut self, event: Event) {
+        match event {
+            Event::Plan {
+                repo,
+                files,
+                bytes,
+                commit,
+                ..
+            } => {
+                self.name = repo;
+                self.files = files;
+                self.bytes = bytes;
+                self.revision = commit;
             }
+            Event::FileStart { path, source, size } => {
+                self.unknown |= size.is_none();
+                self.active.insert(path, (source, 0));
+            }
+            Event::Progress { path, done, .. } => {
+                if let Some((_, count)) = self.active.get_mut(&path) {
+                    *count = done;
+                }
+            }
+            Event::Fallback { path, .. } => {
+                self.active.remove(&path);
+            }
+            Event::FileDone { path, size, .. } => {
+                self.active.remove(&path);
+                self.verified = self.verified.saturating_add(size);
+                self.completed += 1;
+            }
+            Event::Note(_) => {}
         }
-        None
     }
 
     fn view(&self) -> String {
@@ -203,9 +198,11 @@ pub struct Dashboard {
 impl Dashboard {
     pub fn new(multi: &MultiProgress, magnet: bool, color: bool) -> Option<Self> {
         let style = ProgressStyle::with_template("{msg}").ok()?;
-        let (mut model, _) = Transfer::init();
-        model.magnet = magnet;
-        model.color = color;
+        let model = Transfer {
+            magnet,
+            color,
+            ..Transfer::default()
+        };
         let bar = multi.add(ProgressBar::new_spinner().with_style(style));
         Some(Self {
             model,
@@ -217,7 +214,7 @@ impl Dashboard {
     pub fn handle(&mut self, event: Event) {
         let progress = matches!(event, Event::Progress { .. });
         let finished = self.model.magnet && matches!(event, Event::FileDone { .. });
-        self.model.update(Box::new(event));
+        self.model.update(event);
         if finished {
             self.clear();
             return;
@@ -233,10 +230,9 @@ impl Dashboard {
     }
 
     fn draw(&mut self) {
-        let (width, height) = Terminal::new(None)
-            .and_then(|t| t.size())
-            .unwrap_or((60, 16));
-        self.model.update(Box::new(WindowSizeMsg { width, height }));
+        // Measure stderr, the stream the dashboard draws on; stdout may be redirected.
+        let (height, width) = console::Term::stderr().size_checked().unwrap_or((16, 60));
+        self.model.resize(width, height);
         self.bar.set_message(self.model.view());
         self.last = Some(Instant::now());
     }

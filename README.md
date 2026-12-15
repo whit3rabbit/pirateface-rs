@@ -365,7 +365,7 @@ Parity target: upstream `pirateface_cli` at commit `9c5c4e1` (0.3.2, 2026-12-15)
   infohash. v2-only swarms run only in an external client (qBittorrent or spill).
 - Modes Python limits to qBittorrent (`--from-cache`, `--upgrade`, per-file swarms, `index --add`) also
   work with spill.
-- `pf preview` shows an offline demo. `pf download org/model` shows a live Bubble Tea dashboard
+- `pf preview` shows an offline demo. `pf download org/model` shows a live dashboard
   by default on interactive stderr. Use `--no-tui` for individual progress bars.
   At 68 columns and 18 rows the logo appears beside the model, byte progress,
   active sources and file counts. Narrower windows use a compact view. Set `NO_COLOR=1` for ASCII.

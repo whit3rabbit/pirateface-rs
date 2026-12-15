@@ -9,7 +9,7 @@ fn resize_preserves_data_and_never_prints_remote_controls() {
         ..Transfer::default()
     };
     for width in [80, 68, 67, 40, 20, 120] {
-        m.update(Box::new(WindowSizeMsg { width, height: 24 }));
+        m.resize(width, 24);
         let view = m.view();
         assert!(!view.contains('\x1b'));
         assert!(view.lines().all(|s| s.chars().count() < width as usize));
@@ -42,7 +42,7 @@ fn retry_removes_partial_counts_and_does_not_double_count_completed_files() {
     };
     let path = "a".to_owned();
     let mut send = |event: Event| {
-        m.update(Box::new(event));
+        m.update(event);
         m.view()
     };
     send(Event::FileDone {
@@ -92,11 +92,11 @@ fn magnet_has_one_transfer_for_many_files() {
         files: 12,
         ..Transfer::default()
     };
-    m.update(Box::new(Event::FileStart {
+    m.update(Event::FileStart {
         path: "torrent".into(),
         source: Source::Swarm,
         size: None,
-    }));
+    });
     let view = m.view();
     assert!(view.contains("Info hash") && view.contains("12 files"));
     assert!(view.contains("Total size unknown"));

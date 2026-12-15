@@ -50,9 +50,6 @@ pub struct Args {
     /// Use individual progress bars instead of the default terminal dashboard.
     #[arg(long)]
     no_tui: bool,
-    // Keep the original opt-in spelling valid for scripts.
-    #[arg(long, hide = true, conflicts_with = "no_tui")]
-    tui: bool,
     /// No progress output.
     #[arg(long, short)]
     quiet: bool,
@@ -170,11 +167,7 @@ mod tests {
 
     #[test]
     fn dashboard_is_default_and_can_be_disabled() {
-        for (flags, disabled) in [
-            (vec![], false),
-            (vec!["--tui"], false),
-            (vec!["--no-tui"], true),
-        ] {
+        for (flags, disabled) in [(vec![], false), (vec!["--no-tui"], true)] {
             let cli = Cli::try_parse_from(["pf", "download", "org/model"].into_iter().chain(flags))
                 .unwrap();
             let Command::Download(args) = cli.command else {
