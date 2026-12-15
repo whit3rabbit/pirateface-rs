@@ -5,12 +5,15 @@ use std::collections::HashMap;
 use std::io::IsTerminal;
 use std::sync::{Arc, Mutex};
 
-use indicatif::{MultiProgress, ProgressBar, ProgressDrawTarget, ProgressStyle};
+use indicatif::{MultiProgress, ProgressBar, ProgressDrawTarget};
 
 use pirateface::download::{Event, EventSink, Source};
 use pirateface::util::size::human;
 use pirateface::util::text::printable;
+use pirateface::work::WorkProgress;
 
+use super::style;
+use super::total::Total;
 use crate::config::{Env, env_text, process_env};
 
 #[derive(Default)]
@@ -21,7 +24,12 @@ pub struct Summary {
 pub struct Renderer {
     multi: MultiProgress,
     bars: Mutex<HashMap<String, ProgressBar>>,
+    /// The whole-repo bar, when `show_total` and a plan has arrived.
+    total: Mutex<Option<Total>>,
+    show_total: bool,
     quiet: bool,
+    /// Color and block characters, or plain ASCII: decided once, for every bar and note.
+    color: bool,
     pub summary: Mutex<Summary>,
 }
 
@@ -31,32 +39,42 @@ pub fn ansi() -> bool {
 }
 
 /// The environment's part of the Python client's rule: no NO_COLOR, no TERM=dumb, and on Windows only
-/// Windows Terminal (it sets WT_SESSION; the classic console prints escapes as text).
+/// Windows Terminal (it sets WT_SESSION; the classic console prints escapes as text). pf adds
+/// CLICOLOR=0, compared as the `console` crate behind indicatif compares it, so bars, labels and
+/// colors all switch off together.
 pub fn ansi_env(env: Env, windows: bool) -> bool {
     env("NO_COLOR").is_none()
         && env_text(env, "TERM").as_deref() != Some("dumb")
+        && env_text(env, "CLICOLOR").as_deref() != Some("0")
         && (!windows || env("WT_SESSION").is_some())
 }
 
-pub fn dim(s: &str) -> String {
-    if ansi() {
-        format!("\x1b[2m{s}\x1b[0m")
-    } else {
-        s.to_owned()
-    }
-}
-
 impl Renderer {
-    pub fn new(quiet: bool) -> Arc<Self> {
+    /// `show_total`: a whole-repo bar above the file bars. Off where one bar already covers the whole
+    /// torrent (magnet downloads, Smart Seeding).
+    pub fn new(quiet: bool, show_total: bool) -> Arc<Self> {
         let target = if quiet || !std::io::stderr().is_terminal() {
             ProgressDrawTarget::hidden()
         } else {
             ProgressDrawTarget::stderr()
         };
+        Self::with_target(target, quiet, show_total, ansi())
+    }
+
+    /// `new` with the draw target and the color decision given (tests draw into memory).
+    pub(super) fn with_target(
+        target: ProgressDrawTarget,
+        quiet: bool,
+        show_total: bool,
+        color: bool,
+    ) -> Arc<Self> {
         Arc::new(Renderer {
             multi: MultiProgress::with_draw_target(target),
             bars: Mutex::new(HashMap::new()),
+            total: Mutex::new(None),
+            show_total,
             quiet,
+            color,
             summary: Mutex::default(),
         })
     }
@@ -65,7 +83,8 @@ impl Renderer {
         if self.quiet {
             return;
         }
-        let line = format!("{}{}", dim(&format!("{label:<13}")), printable(text));
+        let label = style::dim(&format!("{label:<13}"), self.color);
+        let line = format!("{label}{}", printable(text));
         // A hidden draw target (stderr piped) drops println, so write the line directly there.
         if self.multi.is_hidden() {
             eprintln!("{line}");
@@ -75,16 +94,19 @@ impl Renderer {
     }
 
     fn bar(&self, path: &str, size: Option<u64>, source: Source) -> ProgressBar {
-        let style = ProgressStyle::with_template(
-            "{prefix:.dim} {wide_msg} {bytes}/{total_bytes} {binary_bytes_per_sec} {eta}",
-        )
-        .unwrap_or_else(|_| ProgressStyle::default_bar());
+        let style = style::style(&style::file(source, size.is_some()), self.color);
         let bar = self
             .multi
             .add(ProgressBar::new(size.unwrap_or(0)).with_style(style));
         bar.set_prefix(format!("{:<12}", source.label()));
         bar.set_message(printable(path).into_owned());
         bar
+    }
+
+    fn with_total(&self, f: impl FnOnce(&mut Total)) {
+        if let Some(t) = self.total.lock().ok().as_mut().and_then(|t| t.as_mut()) {
+            f(t);
+        }
     }
 
     pub fn handle(&self, event: Event) {
@@ -96,6 +118,12 @@ impl Renderer {
                 bytes,
                 from,
             } => {
+                if self.show_total
+                    && let Ok(mut t) = self.total.lock()
+                    && let Some(old) = t.replace(Total::new(&self.multi, bytes, files, self.color))
+                {
+                    old.clear();
+                }
                 let short: String = commit.chars().take(12).collect();
                 self.note(
                     "repo",
@@ -115,11 +143,13 @@ impl Renderer {
                 if let Some(bar) = self.bars.lock().ok().and_then(|b| b.get(&path).cloned()) {
                     bar.set_position(done);
                 }
+                self.with_total(|t| t.progress(&path, done));
             }
             Event::Fallback { path, from, reason } => {
                 if let Some(bar) = self.bars.lock().ok().and_then(|mut b| b.remove(&path)) {
                     bar.finish_and_clear();
                 }
+                self.with_total(|t| t.fallback(&path));
                 self.note(
                     "retry",
                     &format!(
@@ -132,6 +162,7 @@ impl Renderer {
                 if let Some(bar) = self.bars.lock().ok().and_then(|mut b| b.remove(&path)) {
                     bar.finish_and_clear();
                 }
+                self.with_total(|t| t.finish(&path, size, source == Source::Cached));
                 if let Ok(mut s) = self.summary.lock() {
                     *s.by_source.entry(source).or_default() += 1;
                 }
@@ -149,6 +180,9 @@ impl Renderer {
     }
 
     pub fn finish(&self) {
+        if let Some(t) = self.total.lock().ok().and_then(|mut t| t.take()) {
+            t.clear();
+        }
         let counts = self
             .summary
             .lock()
@@ -171,6 +205,73 @@ impl Renderer {
 }
 
 #[cfg(test)]
+impl Renderer {
+    /// Draw every bar now, past indicatif's rate limit.
+    fn force_draw(&self) {
+        if let Ok(bars) = self.bars.lock() {
+            bars.values().for_each(ProgressBar::force_draw);
+        }
+        self.with_total(|t| t.force_draw());
+    }
+}
+
+/// Byte progress of one task (a `pf work` job, a torrent being hashed) on stderr, only on a terminal
+/// and not under PF_QUIET (as tqdm is).
+pub struct ByteBar {
+    bar: Mutex<Option<ProgressBar>>,
+    shown: bool,
+    color: bool,
+}
+
+impl ByteBar {
+    pub fn new(quiet: bool) -> Self {
+        ByteBar {
+            bar: Mutex::new(None),
+            shown: !quiet && std::io::stderr().is_terminal(),
+            color: ansi(),
+        }
+    }
+}
+
+impl WorkProgress for ByteBar {
+    fn start(&self, total: u64) {
+        if !self.shown {
+            return;
+        }
+        let style = style::style(style::BYTES, self.color);
+        let bar = ProgressBar::with_draw_target(Some(total), ProgressDrawTarget::stderr())
+            .with_style(style);
+        if let Ok(mut b) = self.bar.lock() {
+            *b = Some(bar);
+        }
+    }
+
+    fn advance(&self, bytes: u64) {
+        if let Some(b) = self.bar.lock().ok().as_ref().and_then(|b| b.as_ref()) {
+            b.inc(bytes);
+        }
+    }
+
+    fn reuse(&self, bytes: u64) {
+        // Counted as done, not as downloaded: the rate shows only what streams now.
+        if let Some(b) = self.bar.lock().ok().as_ref().and_then(|b| b.as_ref()) {
+            b.inc(bytes);
+            b.reset_eta();
+        }
+    }
+
+    fn finish(&self) {
+        if let Some(b) = self.bar.lock().ok().and_then(|mut b| b.take()) {
+            b.finish_and_clear();
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "render_tests.rs"]
+mod screen;
+
+#[cfg(test)]
 mod tests {
     use super::ansi_env;
     use crate::config::test_env;
@@ -187,5 +288,13 @@ mod tests {
         assert!(!on(&[], true), "classic Windows console");
         assert!(on(&[("WT_SESSION", "x")], true));
         assert!(!on(&[("WT_SESSION", "x"), ("NO_COLOR", "1")], true));
+        assert!(!on(&[("CLICOLOR", "0")], false), "pf only");
+        assert!(!on(&[("WT_SESSION", "x"), ("CLICOLOR", "0")], true));
+        for other in ["1", "", " 0"] {
+            assert!(
+                on(&[("CLICOLOR", other)], false),
+                "{other:?}: as console reads it"
+            );
+        }
     }
 }

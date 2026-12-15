@@ -94,7 +94,8 @@ pub async fn run(args: Args) -> anyhow::Result<ExitCode> {
     config.hf_first |= args.hf_first;
     let quiet = args.quiet || config.quiet;
     let target = Target::parse(&args.repo_id)?;
-    let renderer = Renderer::new(quiet);
+    // Magnets already draw one bar for the whole torrent.
+    let renderer = Renderer::new(quiet, matches!(target, Target::Repo(_)));
     let dl = Downloader::new(config)?.with_events(renderer.sink());
     match target {
         Target::Magnet(magnet) => {

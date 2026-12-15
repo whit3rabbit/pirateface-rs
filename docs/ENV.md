@@ -107,12 +107,13 @@ is off.
 | `PF_QUIET` | off | No progress output. Same as `pf download -q`. | Config |
 | `PF_DEBUG` | off | Debug logs from pf and info logs from the engine, on stderr. | CLI |
 | `PF_LOG` | | pf only. A `tracing` filter (`pirateface=trace,librqbit=debug`) that replaces the `PF_DEBUG` choice. | CLI |
-| `NO_COLOR` | | Set to any value: no ANSI styling. | CLI |
-| `TERM` | | `dumb`: no ANSI styling. | CLI |
-| `WT_SESSION` | | Windows only: ANSI styling only inside Windows Terminal, which sets it. The classic console prints escapes as text. | CLI |
+| `NO_COLOR` | | Set to any value: no ANSI styling, and progress bars in plain ASCII. | CLI |
+| `TERM` | | `dumb`: no ANSI styling, and progress bars in plain ASCII. | CLI |
+| `CLICOLOR` | | pf only. `0`: no ANSI styling, and progress bars in plain ASCII (also `pf keep`'s output). Exactly `0`, as the terminal library behind the bars reads it. | CLI |
+| `WT_SESSION` | | Windows only: ANSI styling and block-character bars only inside Windows Terminal, which sets it. The classic console prints escapes as text, so pf draws plain ASCII bars there. | CLI |
 | `PF_NO_STAR_HINT` | | Accepted, no effect. Python prints a one-time "star the repo" line, and pf prints none. | none |
 
 ## Only in pf
 
-`PF_NO_SWARM`, `PF_LOG`, `HUGGING_FACE_HUB_TOKEN`, `HF_TOKEN_PATH` and `HF_HOME` (read directly
+`PF_NO_SWARM`, `PF_LOG`, `CLICOLOR`, `HUGGING_FACE_HUB_TOKEN`, `HF_TOKEN_PATH` and `HF_HOME` (read directly
 instead of through `huggingface_hub`).

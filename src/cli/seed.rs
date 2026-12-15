@@ -3,6 +3,7 @@
 
 use std::path::PathBuf;
 use std::process::ExitCode;
+use std::sync::Arc;
 
 use pirateface::Config;
 use pirateface::download::Downloader;
@@ -10,6 +11,7 @@ use pirateface::seed::{Seeder, hashing_threads};
 use pirateface::torrent::Target;
 
 use super::ask::{exit_for, for_flags};
+use super::render::ByteBar;
 
 #[derive(clap::Args)]
 pub struct Args {
@@ -159,6 +161,7 @@ pub async fn run(mut args: Args) -> anyhow::Result<ExitCode> {
     let dl = Downloader::new(Config::from_env()?)?.with_cancel(super::CANCEL.clone());
     let mut seeder = Seeder::new(&dl, ask.as_ref());
     seeder.per_file = !args.no_per_file;
+    seeder.progress = Arc::new(ByteBar::new(dl.config().quiet));
     match dispatch(args, &seeder).await {
         Ok(()) => Ok(ExitCode::SUCCESS),
         Err(e) => exit_for(e),

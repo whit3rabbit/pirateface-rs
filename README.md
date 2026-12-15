@@ -107,7 +107,8 @@ hook into `huggingface_hub`, so `hf download` and `from_pretrained` won't use th
 
 You need Transmission (RPC on), qBittorrent (Web UI on) or [spill](https://spill.rs) running. pf only
 reads your files and links them into `~/pirateface-seeds`. Submitting an unlisted model needs a Pirate
-Face account key (`PIRATEFACE_KEY`, or pf asks once and saves it).
+Face account key (`PIRATEFACE_KEY`, or pf asks once and saves it). Why seeding goes through your
+client, and what each client supports: [docs/SEEDING.md](docs/SEEDING.md).
 
 ```bash
 # A model kept in its own folder
@@ -132,7 +133,8 @@ Face through memory, and submits it under your key.
 ### Sync the magnet index for when the site is down
 
 pf keeps a copy of the site's magnet index in `~/.cache/pirateface/index/`. When Pirate Face is
-unreachable, listed models still download from it.
+unreachable, listed models still download from it. How it syncs and what it trusts:
+[docs/INDEX.md](docs/INDEX.md).
 
 ```bash
 pf index          # what the copy holds, and whether the site has a newer build
@@ -368,6 +370,11 @@ Parity target: upstream `pirateface_cli` at commit `9c5c4e1` (0.3.2, 2026-12-15)
 - The Hugging Face token also comes from `HUGGING_FACE_HUB_TOKEN` or the `hf auth login` token file, for
   every request to the Hub (`pf work` included), not only from `HF_TOKEN`.
 - No one-time star hint, so `PF_NO_STAR_HINT` has nothing to turn off.
+- `pf seed`, `pf submit` and `pf seed --upgrade` show a progress bar while hashing the torrent (Python
+  prints nothing between "Hashing and creating the torrent" and the result).
+- `pf download` draws a bar per file, colored by source, under a total for the repo (Python draws one
+  uncolored bar per repo). Without ANSI styling both draw ASCII bars. pf also turns styling off for
+  `CLICOLOR=0`, which Python ignores.
 - Paths a site job or torrent supplies are checked before use (`pf work`, `pf keep`), and malformed
   site answers end in an `error:` line instead of a traceback.
 - Commit ids from Hugging Face or the site must be 40 hex characters, and `pf work` job repo ids must be

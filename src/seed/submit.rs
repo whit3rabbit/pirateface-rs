@@ -11,6 +11,7 @@ use crate::torrent::hybrid::{self, Built};
 use crate::util::atomic::write_bytes;
 use crate::util::paths::{packing_name, repo_folder, unsafe_here};
 use crate::util::patterns::{commit_id, is_repo};
+use crate::work::WorkProgress;
 
 pub const MAX_HASHING_THREADS: usize = 256;
 
@@ -38,13 +39,14 @@ pub(super) fn hashing_threads_in(env: Env, flag: Option<usize>) -> Result<usize>
 }
 
 /// Stage `src` under save_dir/name, then hash it into a hybrid torrent (with sha256s, and block hashes
-/// when proofs are on).
+/// when proofs are on). `progress` hears the bytes hashed.
 pub fn build_torrent(
     src: &Path,
     save_dir: &Path,
     name: &str,
     trackers: &[String],
     threads: usize,
+    progress: &dyn WorkProgress,
 ) -> Result<(Vec<String>, Built)> {
     println!("==> Selecting files in {}", src.display());
     let root = save_dir.join(name);
@@ -65,14 +67,29 @@ pub fn build_torrent(
     } else {
         src.to_path_buf()
     };
+    let advance = |n: u64| progress.advance(n);
     let opts = hybrid::Options {
         threads,
         keep_sums: true,
         keep_blocks: proofs::enabled(),
+        on_bytes: Some(&advance),
         ..Default::default()
     };
-    let built = hybrid::build(&from, Some(paths.clone()), trackers, None, opts)?;
-    Ok((paths, built))
+    progress.start(total_size(&from, &paths));
+    let built = hybrid::build(&from, Some(paths.clone()), trackers, None, opts);
+    progress.finish();
+    Ok((paths, built?))
+}
+
+/// Sum of the files' sizes, for the progress total only: a file that cannot be read counts as 0 here
+/// and fails the build itself with its real error.
+pub(super) fn total_size(root: &Path, paths: &[String]) -> u64 {
+    paths
+        .iter()
+        .filter_map(|p| {
+            std::fs::metadata(p.split('/').fold(root.to_path_buf(), |a, c| a.join(c))).ok()
+        })
+        .fold(0, |sum, m| sum.saturating_add(m.len()))
 }
 
 /// A torrent about to be seeded, and where its files and .torrent are.
@@ -146,17 +163,19 @@ impl Seeder<'_> {
         };
         // Trackers sit outside the info dict: the infohash is the same with or without a key.
         let trackers = site.trackers(a.key.as_deref()).await;
-        let (src, sd, nm, tr, threads) = (
+        let (src, sd, nm, tr, threads, progress) = (
             a.src.clone(),
             save_dir.clone(),
             name.clone(),
             trackers.clone(),
             a.threads,
+            self.progress.clone(),
         );
-        let (paths, mut built) =
-            tokio::task::spawn_blocking(move || build_torrent(&src, &sd, &nm, &tr, threads))
-                .await
-                .map_err(|e| Error::Other(e.to_string()))??;
+        let (paths, mut built) = tokio::task::spawn_blocking(move || {
+            build_torrent(&src, &sd, &nm, &tr, threads, progress.as_ref())
+        })
+        .await
+        .map_err(|e| Error::Other(e.to_string()))??;
         let torrent_path = out.join(format!("{name}.torrent"));
         let mode = a.key.as_ref().map(|_| 0o600);
         write_bytes(&torrent_path, &built.torrent, mode)?;

@@ -44,7 +44,7 @@ pub async fn run(args: Args) -> anyhow::Result<ExitCode> {
     use pirateface::fleet::{Msg, Options};
 
     let config = pirateface::Config::from_env()?;
-    let renderer = super::render::Renderer::new(config.quiet);
+    let renderer = super::render::Renderer::new(config.quiet, false);
     let events = renderer.sink();
     // Notes go to stdout and pauses to stderr, as the Python client prints them; progress is stderr.
     let sink: pirateface::fleet::Sink = Arc::new(move |msg| match msg {

@@ -4,6 +4,27 @@ All notable changes to `pirateface-rs`. The format follows [Keep a Changelog](ht
 and the crate uses [Semantic Versioning](https://semver.org/). The version tracks the minimum client
 version the Pirate Face site accepts (`/api/cli`).
 
+## [Unreleased]
+
+### Added
+
+- `pf seed`, `pf submit` and `pf seed --upgrade` show a byte progress bar on stderr while they hash the
+  torrent (only on a terminal, and not under `PF_QUIET`).
+- `pf download` shows a `total` bar above the per-file bars: bytes left to fetch and files done. Files
+  already in the cache count as done without counting as downloaded, so the rate and ETA stay honest.
+- Library: `hybrid::Options::on_bytes` reports bytes as they are hashed, and `Seeder::progress` takes a
+  `work::WorkProgress` for the torrent builds it runs.
+
+### Changed
+
+- Progress bars draw a colored fill bar (per-file download bars had only numbers), and each file's
+  label takes its source's color: swarm green, web seed cyan, Hugging Face yellow, cache dim. Where ANSI
+  styling is off (`NO_COLOR`, `TERM=dumb`, `CLICOLOR=0`, the classic Windows console) bars are plain
+  ASCII.
+- `CLICOLOR=0` turns off ANSI styling everywhere pf uses it (progress, note labels, `pf keep`), as
+  `NO_COLOR` does.
+- Library: `seed::submit::build_torrent` takes a `&dyn WorkProgress` (pass `&work::NoProgress` for none).
+
 ## [0.4.0] - 2026-12-15
 
 ### Added
@@ -237,6 +258,7 @@ binaries are `pf` and `pirateface`.
 
 Development version, never published.
 
+[Unreleased]: https://github.com/whit3rabbit/pirateface-rs/compare/v0.4.0...HEAD
 [0.4.0]: https://github.com/whit3rabbit/pirateface-rs/releases/tag/v0.4.0
 [0.3.0]: https://github.com/whit3rabbit/pirateface-rs/releases/tag/v0.3.0
 [0.2.0]: https://github.com/whit3rabbit/pirateface-rs/releases/tag/v0.2.0

@@ -8,6 +8,8 @@ mod keep;
 mod misc;
 mod render;
 mod seed;
+mod style;
+mod total;
 mod upload;
 mod work;
 
