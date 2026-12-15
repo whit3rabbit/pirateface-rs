@@ -1,14 +1,13 @@
 //! `pf work`: build torrents for queued model requests, streamed from Hugging Face.
 
-use std::io::IsTerminal;
 use std::process::ExitCode;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
-use indicatif::{ProgressBar, ProgressDrawTarget, ProgressStyle};
 use pirateface::Config;
-use pirateface::work::{self, Hooks, WorkOptions, WorkProgress};
+use pirateface::work::{self, Hooks, WorkOptions};
 
 use super::ask::for_flags;
+use super::render::ByteBar;
 
 /// Server-side cap mirrored from the Python client: HTTP connections per file.
 const MAX_CONNECTIONS: u8 = 8;
@@ -58,46 +57,6 @@ fn download_rate(value: &str) -> Result<f64, String> {
     }
 }
 
-/// Byte progress of one job on stderr, only on a terminal and not under PF_QUIET (as tqdm is).
-struct Bar(Mutex<Option<ProgressBar>>, bool);
-
-impl WorkProgress for Bar {
-    fn start(&self, total: u64) {
-        if !self.1 {
-            return;
-        }
-        let style = ProgressStyle::with_template(
-            "{bytes}/{total_bytes} {wide_bar} {binary_bytes_per_sec} {eta}",
-        )
-        .unwrap_or_else(|_| ProgressStyle::default_bar());
-        let bar = ProgressBar::with_draw_target(Some(total), ProgressDrawTarget::stderr())
-            .with_style(style);
-        if let Ok(mut b) = self.0.lock() {
-            *b = Some(bar);
-        }
-    }
-
-    fn advance(&self, bytes: u64) {
-        if let Some(b) = self.0.lock().ok().as_ref().and_then(|b| b.as_ref()) {
-            b.inc(bytes);
-        }
-    }
-
-    fn reuse(&self, bytes: u64) {
-        // Counted as done, not as downloaded: the rate shows only what streams now.
-        if let Some(b) = self.0.lock().ok().as_ref().and_then(|b| b.as_ref()) {
-            b.inc(bytes);
-            b.reset_eta();
-        }
-    }
-
-    fn finish(&self) {
-        if let Some(b) = self.0.lock().ok().and_then(|mut b| b.take()) {
-            b.finish_and_clear();
-        }
-    }
-}
-
 pub async fn run(args: Args) -> anyhow::Result<ExitCode> {
     let config = Config::from_env()?;
     let ask = for_flags(args.yes);
@@ -112,10 +71,9 @@ pub async fn run(args: Args) -> anyhow::Result<ExitCode> {
         connections: usize::from(args.connections),
         state_dir: None,
     };
-    let shown = !config.quiet && std::io::stderr().is_terminal();
     let hooks = Hooks {
         sleep: None,
-        progress: Arc::new(Bar(Mutex::new(None), shown)),
+        progress: Arc::new(ByteBar::new(config.quiet)),
     };
     let code = work::run(&config, ask.as_ref(), opts, hooks).await?;
     Ok(ExitCode::from(code))

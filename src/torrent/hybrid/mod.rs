@@ -55,6 +55,9 @@ pub struct Source {
 /// Checkpoint callback: a file's path and its finished hashes.
 pub type OnFile<'a> = &'a (dyn Fn(&str, &FileHashed) + Sync);
 
+/// Progress callback: the byte count of one read, from whichever thread is hashing.
+pub type OnBytes<'a> = &'a (dyn Fn(u64) + Sync);
+
 #[derive(Default)]
 pub struct Options<'a> {
     /// Hash at most this many files at once (0 or 1: one at a time). The output is identical either way.
@@ -65,6 +68,9 @@ pub struct Options<'a> {
     pub done: HashMap<String, FileHashed>,
     /// Called once per newly hashed file (completion order), so a run can be resumed.
     pub on_file: Option<OnFile<'a>>,
+    /// Called as bytes are read for hashing (not for files taken from `done`), so a caller can show
+    /// progress. Runs on the hashing threads: keep it cheap.
+    pub on_bytes: Option<OnBytes<'a>>,
     /// Set to stop hashing early (the build then fails with `Error::Cancelled`).
     pub stop: Option<&'a AtomicBool>,
     /// Keep every 16 KiB block hash (on disk), for the site's block proofs.
@@ -196,6 +202,7 @@ pub fn build_from(
                 let mut r = Stoppable {
                     inner: &mut *r,
                     stop: opts.stop,
+                    on_bytes: opts.on_bytes,
                 };
                 let mut sink = match opts.keep_blocks {
                     true => Some(std::io::BufWriter::new(tempfile::tempfile()?)),
@@ -336,10 +343,12 @@ impl std::fmt::Display for StopRequested {
 
 impl std::error::Error for StopRequested {}
 
-/// A reader that fails once `stop` is set (checked per read), so hashing ends within one block.
+/// A reader that fails once `stop` is set (checked per read), so hashing ends within one block. It also
+/// reports each read to `on_bytes`.
 struct Stoppable<'a> {
     inner: &'a mut (dyn Read + Send),
     stop: Option<&'a AtomicBool>,
+    on_bytes: Option<OnBytes<'a>>,
 }
 
 impl Read for Stoppable<'_> {
@@ -347,6 +356,10 @@ impl Read for Stoppable<'_> {
         if self.stop.is_some_and(|s| s.load(Ordering::Relaxed)) {
             return Err(std::io::Error::other(StopRequested));
         }
-        self.inner.read(buf)
+        let n = self.inner.read(buf)?;
+        if let (Some(cb), true) = (self.on_bytes, n > 0) {
+            cb(n as u64);
+        }
+        Ok(n)
     }
 }

@@ -104,16 +104,26 @@ impl Seeder<'_> {
         );
         let trackers = self.dl.site().trackers(Some(key)).await;
         let paths: Vec<String> = meta.files.iter().map(|f| f.path.clone()).collect();
-        let (f2, tr) = (folder.clone(), trackers.clone());
-        let opts = Options {
-            keep_sums: true,
-            ..Default::default()
-        };
+        let (f2, tr, progress) = (folder.clone(), trackers.clone(), self.progress.clone());
+        let total = meta
+            .files
+            .iter()
+            .fold(0u64, |sum, f| sum.saturating_add(f.size));
         // Same name and paths as the v1 torrent, so the same folder serves both.
-        let built =
-            tokio::task::spawn_blocking(move || hybrid::build(&f2, Some(paths), &tr, None, opts))
-                .await
-                .map_err(|e| Error::Other(e.to_string()))??;
+        let built = tokio::task::spawn_blocking(move || {
+            let advance = |n: u64| progress.advance(n);
+            let opts = Options {
+                keep_sums: true,
+                on_bytes: Some(&advance),
+                ..Default::default()
+            };
+            progress.start(total);
+            let built = hybrid::build(&f2, Some(paths), &tr, None, opts);
+            progress.finish();
+            built
+        })
+        .await
+        .map_err(|e| Error::Other(e.to_string()))??;
         let manifest: Vec<_> = built
             .sums
             .iter()

@@ -18,6 +18,7 @@ pub mod submit;
 mod upgrade;
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 #[cfg(feature = "torrent")]
 pub use index_add::add_index;
@@ -33,12 +34,16 @@ use crate::torrent::TorrentMeta;
 use crate::torrent::magnet::Magnet;
 use crate::util::atomic::write_bytes;
 use crate::util::patterns::{COMMIT_ANY, is_repo};
+use crate::work::{NoProgress, WorkProgress};
 
 pub struct Seeder<'a> {
     pub dl: &'a Downloader,
     pub ask: &'a dyn Ask,
     /// Also seed each file another upload shares in its own swarm (needs a v2 client). On by default.
     pub per_file: bool,
+    /// Bytes hashed while building a torrent (submit, upgrade). The CLI draws a bar; the default shows
+    /// nothing.
+    pub progress: Arc<dyn WorkProgress>,
 }
 
 impl<'a> Seeder<'a> {
@@ -47,6 +52,7 @@ impl<'a> Seeder<'a> {
             dl,
             ask,
             per_file: true,
+            progress: Arc::new(NoProgress),
         }
     }
 

@@ -2,6 +2,7 @@
 
 use std::path::PathBuf;
 use std::process::ExitCode;
+use std::sync::Arc;
 
 use pirateface::download::Downloader;
 use pirateface::restore::{self, Outcome};
@@ -11,6 +12,7 @@ use pirateface::util::patterns::{COMMIT_ANY, is_repo};
 use pirateface::{Config, account};
 
 use super::ask::{exit_for, for_flags};
+use super::render::ByteBar;
 
 #[derive(clap::Args)]
 pub struct SubmitCli {
@@ -121,6 +123,7 @@ pub async fn submit(a: SubmitCli) -> anyhow::Result<ExitCode> {
     // As in the Python client, only `pf seed` adds per-file swarms; `pf submit` lists the model.
     let mut seeder = Seeder::new(&dl, ask.as_ref());
     seeder.per_file = false;
+    seeder.progress = Arc::new(ByteBar::new(dl.config().quiet));
     match seeder.submit_new(args).await {
         Ok(()) => Ok(ExitCode::SUCCESS),
         Err(e) => exit_for(e.into()),
