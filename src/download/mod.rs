@@ -40,6 +40,10 @@ pub struct Request {
 /// at a time (huggingface_hub's snapshot_download default). `PF_MAX_WORKERS` overrides it.
 pub const DEFAULT_CONCURRENCY: usize = 8;
 
+/// Downloaded and checked files that may wait for the drive at once, on top of those downloading.
+/// Each holds its lock file open, so this also bounds open files.
+const SETTLING: usize = 64;
+
 #[derive(Debug, Clone)]
 pub struct FileOutcome {
     pub path: String,
@@ -66,6 +70,7 @@ pub struct Downloader {
     pub(crate) webseed: reqwest::Client,
     pub(crate) events: EventSink,
     pub(crate) cancel: CancellationToken,
+    pub(crate) durable: Arc<crate::util::durable::Durable>,
     #[cfg(feature = "torrent")]
     pub(crate) swarm: Arc<tokio::sync::OnceCell<Arc<crate::swarm::Swarm>>>,
 }
@@ -79,6 +84,7 @@ impl Downloader {
             config: Arc::new(config),
             events: events::silent(),
             cancel: CancellationToken::new(),
+            durable: Arc::default(),
             #[cfg(feature = "torrent")]
             swarm: Arc::new(tokio::sync::OnceCell::new()),
         })
@@ -199,9 +205,12 @@ impl Downloader {
             0 => self.config.max_workers,
             n => n,
         };
+        // `concurrency` files download at once; up to `SETTLING` more wait for the drive, which would
+        // otherwise hold a download slot for most of a small file's time.
+        let slots = tokio::sync::Semaphore::new(concurrency);
         let files: Vec<FileOutcome> = stream::iter(plan.files.iter().cloned())
-            .map(|f| self.fetch_file(&plan, ctx.as_ref(), &placement, f))
-            .buffer_unordered(concurrency)
+            .map(|f| self.fetch_file(&plan, ctx.as_ref(), &placement, f, &slots))
+            .buffer_unordered(concurrency.saturating_add(SETTLING))
             .try_collect()
             .await?;
         if let Placement::Cache(c) = &placement {

@@ -112,11 +112,17 @@ impl Downloader {
         ctx: Option<&SwarmContext>,
         place: &Placement,
         f: PlannedFile,
+        slots: &tokio::sync::Semaphore,
     ) -> Result<FileOutcome> {
         let etag = f.etag(&plan.commit);
         if let Some(done) = self.cached(plan, place, &f, &etag)? {
             return Ok(done);
         }
+        // One of the request's download slots, held until the bytes are checked.
+        let slot = slots
+            .acquire()
+            .await
+            .map_err(|e| Error::Other(e.to_string()))?;
         // Held until this function returns: fetch, verify and commit happen under it.
         let _blob_lock = match place {
             Placement::Cache(c) => self.lock_blob(c, &etag).await?,
@@ -152,6 +158,16 @@ impl Downloader {
                 .await;
             match attempt {
                 Ok(()) => {
+                    // Waiting for the drive needs no slot: the next file starts downloading now.
+                    // Only where flushes are grouped (`util::durable`): without that, more full
+                    // flushes at once measured slower on macOS, and other systems are unmeasured.
+                    if cfg!(target_vendor = "apple") {
+                        drop(slot);
+                    }
+                    // A swarm file was flushed as it was copied (`atomic::copy_with`).
+                    if source != Source::Swarm && !self.config.no_fsync {
+                        self.durable.sync(&tmp).await?;
+                    }
                     let local = place.commit(&tmp, &plan.commit, &f.path, &etag)?;
                     let size = std::fs::metadata(&local).map(|m| m.len()).unwrap_or(0);
                     (self.events)(Event::FileDone {

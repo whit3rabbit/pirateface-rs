@@ -220,12 +220,14 @@ Hugging Face and web-seed downloads; [docs/BENCHMARKS.md](docs/BENCHMARKS.md) ha
 | --- | --- | --- | --- |
 | `PF_MAX_WORKERS=32` | 8 | A repo has many small files and each request takes a while (a far server) | More connections at once to the host |
 | `PF_CONNECTIONS=4` (to 8) | 1 | One connection is capped below your link, as CDNs often do: large files fetch in 32 MiB ranges at once | Slower on a link with no such cap; a failed download starts over instead of resuming |
-| `PF_NO_FSYNC=1` | off | Many small files on a fast link, where waiting for the drive dominates | Crash safety, see below |
+| `PF_NO_FSYNC=1` | off | Many small files on a fast link on Linux or Windows, where waiting for the drive can dominate (not measured there) | Crash safety, see below |
 
 Why `PF_NO_FSYNC` is off by default: before a downloaded file is moved into the cache under its final
 name, pf waits for the drive to confirm the bytes are stored (fsync; on macOS a full flush of the
-drive's cache). That wait is most of the time for a small file: 500 files of 64 KiB took 2.0 s with it
-and 0.2 s without. Every byte is still hashed and checked against Hugging Face before the move, so a
+drive's cache). On macOS pf groups that wait: each file is handed to the drive, and one full flush
+covers every file handed over before it began, so 500 files of 64 KiB take 0.26 s with it and 0.21 s
+without (it was 1.7 s with one flush per file). On Linux and Windows each file still waits for its own
+fsync. Every byte is still hashed and checked against Hugging Face before the move, so a
 bad download is never placed. What the fsync guards against is a power cut or crash right after the
 move: the file can then be left with the right name and size but bytes that never reached the drive,
 and pf trusts a cached file by its name and size without hashing it again (huggingface_hub does not

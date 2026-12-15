@@ -77,6 +77,11 @@ indicatif = { version = "0.18", optional = true }
 tracing-subscriber = { version = "0.3", features = ["env-filter"], optional = true }
 rpassword = { version = "7.5", optional = true }
 
+# A plain fsync(2): on Apple systems std's sync_all is a full drive flush (util/durable.rs).
+# Already in the tree through fs4 and tempfile.
+[target.'cfg(target_vendor = "apple")'.dependencies]
+rustix = { version = "1.1", default-features = false, features = ["std", "fs"] }
+
 [dev-dependencies]
 wiremock = "0.6"
 tokio = { version = "1.54", features = ["macros", "rt-multi-thread"] }

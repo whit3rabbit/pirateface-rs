@@ -11,7 +11,8 @@ version the Pirate Face site accepts (`/api/cli`).
 - `PF_CONNECTIONS` (1 to 8, default 1): fetch one large Hugging Face or web-seed file (64 MiB or more)
   over several HTTP range requests at once. Off by default; see `docs/BENCHMARKS.md` for when it helps.
 - `PF_NO_FSYNC`: skip the fsync before a Hugging Face or web-seed download is placed (still hashed and
-  checked first). About 9x faster for many small files; less crash safe. See README "Speed settings".
+  checked first). Less crash safe, and little to gain on macOS, where the flushes are now grouped. See
+  README "Speed settings".
 - `PF_MAX_WORKERS` (1 to 32, default 8): the default for `pf download --max-workers` and for library
   requests with `concurrency` 0.
 - `docs/BENCHMARKS.md`: every benchmark, how to rerun it, and a comparison with the Python client.
@@ -29,6 +30,10 @@ version the Pirate Face site accepts (`/api/cli`).
   `pf dedupe` on an already hardlinked cache (each inode is read once, about 4x).
 - `pf keep` publish stops waiting for a node that has not acknowledged its put after one query timeout
   (3 s), instead of the full 60 s.
+- macOS: downloading many small files no longer waits for a full drive flush per file. Each finished
+  file is handed to the drive, and one full flush covers every file handed over before it began; files
+  are still stored on the drive before they are placed. 500 files of 64 KiB: 1.7 s to 0.26 s. Linux
+  and Windows are unchanged. `rustix` (already in the tree) is now a direct dependency on Apple targets.
 - Torrent clients are probed at once, so one that does not answer no longer delays the others.
 - Library: `hf::fetch::fetch_hashed` downloads and returns the file's digest in the same pass.
 

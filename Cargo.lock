@@ -2768,6 +2768,7 @@ dependencies = [
  "regex",
  "reqwest",
  "rpassword",
+ "rustix",
  "serde",
  "serde_json",
  "sha1",

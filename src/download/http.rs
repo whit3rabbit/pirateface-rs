@@ -24,7 +24,8 @@ impl Downloader {
         hasher: Option<Hasher>,
     ) -> Result<Option<String>> {
         let (connections, cancel) = (self.config.connections, &self.cancel);
-        let fsync = !self.config.no_fsync;
+        // The caller flushes (`util::durable`) once it has given its download slot away.
+        let fsync = false;
         let fresh = !tmp.exists();
         match size {
             Some(s) if fresh && ranged::splits(size, connections) => {
