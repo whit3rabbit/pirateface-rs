@@ -23,7 +23,7 @@ pub struct RequestData {
     pub files: Vec<String>,
     /// Put files here instead of the hub cache.
     pub local_dir: Option<String>,
-    /// Files downloaded at once; 0 means the default (8), at most `MAX_CONCURRENCY`.
+    /// Files downloaded at once; 0 means the default (`PF_MAX_WORKERS`, else 8), at most `MAX_CONCURRENCY`.
     pub concurrency: u32,
 }
 

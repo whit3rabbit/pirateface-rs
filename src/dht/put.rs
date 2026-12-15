@@ -51,6 +51,9 @@ impl Dht {
             self.send(node.addr, &krpc::query(&tid, "put", args)).await;
             pending.insert(tid, node.addr);
         }
+        // Every put went out just now: a node that has not answered within one query timeout is dropped,
+        // as the lookup walk drops it, instead of holding the whole publish until `timeout`.
+        let deadline = deadline.min(Instant::now() + self.query_timeout);
         let mut stored = 0;
         let mut buf = vec![0u8; krpc::MAX_PACKET];
         while !pending.is_empty() {

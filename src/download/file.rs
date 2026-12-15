@@ -5,10 +5,10 @@ use std::time::Duration;
 
 use super::context::SwarmContext;
 use super::events::{Event, Source};
+use super::http::hasher_for;
 use super::plan::{Plan, PlanSource, PlannedFile};
 use super::{Downloader, FileOutcome};
 use crate::error::{Error, Result};
-use crate::hf::fetch::fetch_to;
 use crate::hf::{Placement, RepoCache};
 use crate::torrent::{TorrentFile, TorrentMeta};
 use crate::util::hash::{Fingerprint, verify_file};
@@ -205,33 +205,35 @@ impl Downloader {
             (Source::HuggingFace, _, _) => {
                 let url = self.hf.file_url(&plan.repo, &plan.commit, &f.path);
                 let hf = self.hf.clone();
-                fetch_to(
-                    || hf.authed(hf.http().get(&url), &url),
-                    tmp,
-                    f.size,
-                    stall,
-                    &progress,
-                    &self.cancel,
-                )
-                .await?;
-                self.check(tmp, f).await
+                let digest = self
+                    .fetch(
+                        || hf.authed(hf.http().get(&url), &url),
+                        tmp,
+                        f.size,
+                        stall,
+                        &progress,
+                        hasher_for(f, f.size),
+                    )
+                    .await?;
+                self.verified(tmp, f, digest).await
             }
             (Source::WebSeed, Some(ctx), Some(tf)) => {
                 let mut last = Error::Unavailable("no web seed".into());
                 for base in &ctx.web_seeds {
                     let url = TorrentMeta::web_seed_url(base, &ctx.meta, tf);
                     let client = self.webseed.clone();
-                    match fetch_to(
-                        || client.get(&url),
-                        tmp,
-                        Some(tf.size),
-                        stall,
-                        &progress,
-                        &self.cancel,
-                    )
-                    .await
+                    match self
+                        .fetch(
+                            || client.get(&url),
+                            tmp,
+                            Some(tf.size),
+                            stall,
+                            &progress,
+                            hasher_for(f, Some(tf.size)),
+                        )
+                        .await
                     {
-                        Ok(()) => return self.check(tmp, f).await,
+                        Ok(digest) => return self.verified(tmp, f, digest).await,
                         Err(Error::Cancelled) => return Err(Error::Cancelled),
                         Err(e) => {
                             // Clear any partial web-seed bytes so a fallback never resumes onto them.
@@ -257,6 +259,19 @@ impl Downloader {
         }
     }
 
+    /// Check a download hashed in the same pass against the plan's fingerprint; without that digest,
+    /// hash the file from disk. A mismatch deletes it.
+    async fn verified(&self, tmp: &Path, f: &PlannedFile, digest: Option<String>) -> Result<()> {
+        let (Some(digest), Some(fp)) = (digest, f.fingerprint.as_ref()) else {
+            return self.check(tmp, f).await;
+        };
+        if digest != fp.hex() {
+            let _ = std::fs::remove_file(tmp);
+            return Err(mismatch(f));
+        }
+        Ok(())
+    }
+
     /// Hash a downloaded temp file against the plan's fingerprint; a mismatch deletes it.
     async fn check(&self, tmp: &Path, f: &PlannedFile) -> Result<()> {
         let Some(fp) = f.fingerprint.clone() else {
@@ -271,11 +286,7 @@ impl Downloader {
             .map_err(|e| Error::Other(e.to_string()))??;
         if !ok {
             let _ = std::fs::remove_file(tmp);
-            return Err(Error::Verify {
-                path: f.path.clone(),
-                expected: "Hugging Face's fingerprint".into(),
-                actual: "different bytes".into(),
-            });
+            return Err(mismatch(f));
         }
         Ok(())
     }
@@ -328,5 +339,13 @@ impl Downloader {
         })
         .await
         .map_err(|e| Error::Other(e.to_string()))?
+    }
+}
+
+fn mismatch(f: &PlannedFile) -> Error {
+    Error::Verify {
+        path: f.path.clone(),
+        expected: "Hugging Face's fingerprint".into(),
+        actual: "different bytes".into(),
     }
 }

@@ -44,9 +44,9 @@ pub struct Args {
     /// Also write the torrent's .torrent here (metainfo only, no trackers).
     #[arg(long, value_name = "PATH")]
     save_torrent: Option<PathBuf>,
-    /// Files downloaded at once.
-    #[arg(long, default_value_t = 8, value_parser = clap::value_parser!(u16).range(1..=32))]
-    max_workers: u16,
+    /// Files downloaded at once (default: PF_MAX_WORKERS, else 8).
+    #[arg(long, value_parser = clap::value_parser!(u16).range(1..=32))]
+    max_workers: Option<u16>,
     /// No progress output.
     #[arg(long, short)]
     quiet: bool,
@@ -115,7 +115,7 @@ pub async fn run(args: Args) -> anyhow::Result<ExitCode> {
                 revision: args.revision,
                 files: args.files,
                 local_dir: args.local_dir,
-                concurrency: args.max_workers as usize,
+                concurrency: args.max_workers.map_or(0, usize::from),
             };
             let out = dl.download(&req).await?;
             if let Some(path) = &args.save_torrent {

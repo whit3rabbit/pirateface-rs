@@ -52,8 +52,54 @@ impl V1Pieces {
     }
 }
 
+/// Bytes read and hashed per step: a whole number of blocks.
+const BATCH: usize = 256 * BLOCK;
+/// Below this, threads cost more than they save.
+const PARALLEL_MIN: usize = 16 * BLOCK;
+
+/// Hash one batch: feed v1 and the whole-file digest, return its leaf hashes. With `read`, also fill
+/// the next batch from the stream and return its length (0 without one).
+fn hash_batch<R: Read + ?Sized>(
+    data: &[u8],
+    v1: &mut V1Pieces,
+    whole: Option<&mut Sha256>,
+    read: Option<(&mut R, &mut Vec<u8>)>,
+) -> std::io::Result<(Vec<Hash>, usize)> {
+    let leaves_of =
+        |d: &[u8]| -> Vec<Hash> { d.chunks(BLOCK).map(|b| Sha256::digest(b).into()).collect() };
+    if data.len() < PARALLEL_MIN {
+        v1.add(data);
+        if let Some(w) = whole {
+            w.update(data);
+        }
+        let leaves = leaves_of(data);
+        let next = match read {
+            Some((r, buf)) => read_block(r, buf)?,
+            None => 0,
+        };
+        return Ok((leaves, next));
+    }
+    let lost = || std::io::Error::other("a hashing thread panicked");
+    std::thread::scope(|s| {
+        let v1_lane = s.spawn(|| v1.add(data));
+        let whole_lane = whole.map(|w| s.spawn(move || w.update(data)));
+        let leaf_lane = s.spawn(|| leaves_of(data));
+        // Read on this thread while the lanes hash; join them before reporting a read error.
+        let next = match read {
+            Some((r, buf)) => read_block(r, buf),
+            None => Ok(0),
+        };
+        v1_lane.join().map_err(|_| lost())?;
+        if let Some(lane) = whole_lane {
+            lane.join().map_err(|_| lost())?;
+        }
+        let leaves = leaf_lane.join().map_err(|_| lost())?;
+        Ok((leaves, next?))
+    })
+}
+
 /// Fill `buf` from `r` unless the stream ends first; returns the bytes read.
-fn read_block(r: &mut dyn Read, buf: &mut [u8]) -> std::io::Result<usize> {
+fn read_block<R: Read + ?Sized>(r: &mut R, buf: &mut [u8]) -> std::io::Result<usize> {
     let mut n = 0;
     while n < buf.len() {
         match r.read(&mut buf[n..]) {
@@ -150,35 +196,50 @@ pub fn hash_file_from(
         // The length check above leaves no remainder.
         piece_roots = from.roots.as_chunks::<32>().0.to_vec();
     }
-    let mut buf = vec![0u8; BLOCK];
-    loop {
-        let n = read_block(r, &mut buf)?;
-        if n == 0 {
-            break;
-        }
-        let block = &buf[..n];
-        size += n as u64;
-        v1.add(block);
-        if let Some(w) = whole.as_mut() {
-            w.update(block);
-        }
-        let leaf: Hash = Sha256::digest(block).into();
-        if let Some(w) = blocks.as_mut() {
-            w.write_all(&leaf)?;
-        }
-        leaves.push(leaf);
-        if leaves.len() == per_piece {
-            piece_roots.push(merkle(&leaves, ZERO));
-            leaves.clear();
-            if let Some(cb) = on_piece.as_mut() {
-                if let Some(w) = blocks.as_mut() {
-                    w.flush()?;
+    // Read in batches. A large batch's digests (v1 SHA-1, the v2 leaves, the whole-file sha256) run
+    // on their own threads, and the next batch is read meanwhile; a short one stays on this thread, so
+    // small files cost no thread spawns. Leaves are consumed in order here, so the block writer and
+    // `on_piece` see exactly what a block-at-a-time pass would.
+    // With `on_piece` the caller checkpoints the stream's own state at each piece boundary, so the
+    // stream must not be past it then: batches end on piece boundaries and nothing is read ahead.
+    let ahead = on_piece.is_none();
+    let batch = if ahead {
+        BATCH
+    } else {
+        BATCH.min(plen as usize)
+    };
+    let mut cur = vec![0u8; batch];
+    let mut next = if ahead { vec![0u8; batch] } else { Vec::new() };
+    let mut n = read_block(r, &mut cur)?;
+    while n > 0 {
+        let more = n == batch;
+        let read = (more && ahead).then_some((&mut *r, &mut next));
+        let (batch_leaves, next_n) = hash_batch(&cur[..n], &mut v1, whole.as_mut(), read)?;
+        for (i, leaf) in batch_leaves.into_iter().enumerate() {
+            size += (n - i * BLOCK).min(BLOCK) as u64;
+            if let Some(w) = blocks.as_mut() {
+                w.write_all(&leaf)?;
+            }
+            leaves.push(leaf);
+            if leaves.len() == per_piece {
+                piece_roots.push(merkle(&leaves, ZERO));
+                leaves.clear();
+                if let Some(cb) = on_piece.as_mut() {
+                    if let Some(w) = blocks.as_mut() {
+                        w.flush()?;
+                    }
+                    cb(size, &v1.done, &piece_roots.concat())?;
                 }
-                cb(size, &v1.done, &piece_roots.concat())?;
             }
         }
-        if n < BLOCK {
+        if !more {
             break;
+        }
+        if ahead {
+            std::mem::swap(&mut cur, &mut next);
+            n = next_n;
+        } else {
+            n = read_block(r, &mut cur)?;
         }
     }
     if padded && size > 0 {
@@ -216,3 +277,7 @@ pub fn hash_file_from(
         sha256: whole.map(|w| hex::encode(w.finalize())),
     })
 }
+
+#[cfg(test)]
+#[path = "hash_tests.rs"]
+mod tests;

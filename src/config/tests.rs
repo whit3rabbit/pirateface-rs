@@ -251,3 +251,35 @@ fn listen_variables_reach_the_config() {
 
     assert!(!config(&[("PF_LISTEN", "[::1]:0")]).swarm_dht());
 }
+
+#[test]
+fn connections_default_one_and_bounded() {
+    assert_eq!(config(&[]).connections, 1);
+    assert_eq!(config(&[("PF_CONNECTIONS", " 4 ")]).connections, 4);
+    assert_eq!(config(&[("PF_CONNECTIONS", "")]).connections, 1);
+    for bad in ["0", "9", "two", "-1"] {
+        assert!(
+            error(&[("PF_CONNECTIONS", bad)])
+                .contains("PF_CONNECTIONS must be a whole number from 1 to 8"),
+            "{bad}"
+        );
+    }
+}
+
+#[test]
+fn max_workers_default_eight_and_bounded() {
+    assert_eq!(config(&[]).max_workers, 8);
+    assert_eq!(config(&[("PF_MAX_WORKERS", "32")]).max_workers, 32);
+    assert!(
+        error(&[("PF_MAX_WORKERS", "33")])
+            .contains("PF_MAX_WORKERS must be a whole number from 1 to 32")
+    );
+    assert!(error(&[("PF_MAX_WORKERS", "0")]).contains("from 1 to 32"));
+}
+
+#[test]
+fn no_fsync_is_opt_in() {
+    assert!(!config(&[]).no_fsync);
+    assert!(!config(&[("PF_NO_FSYNC", "0")]).no_fsync);
+    assert!(config(&[("PF_NO_FSYNC", "1")]).no_fsync);
+}

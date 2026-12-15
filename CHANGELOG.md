@@ -6,6 +6,32 @@ version the Pirate Face site accepts (`/api/cli`).
 
 ## [Unreleased]
 
+### Added
+
+- `PF_CONNECTIONS` (1 to 8, default 1): fetch one large Hugging Face or web-seed file (64 MiB or more)
+  over several HTTP range requests at once. Off by default; see `docs/BENCHMARKS.md` for when it helps.
+- `PF_NO_FSYNC`: skip the fsync before a Hugging Face or web-seed download is placed (still hashed and
+  checked first). About 9x faster for many small files; less crash safe. See README "Speed settings".
+- `PF_MAX_WORKERS` (1 to 32, default 8): the default for `pf download --max-workers` and for library
+  requests with `concurrency` 0.
+- `docs/BENCHMARKS.md`: every benchmark, how to rerun it, and a comparison with the Python client.
+- Library: `hf::ranged::fetch_ranged`, `Config::connections`, `Config::max_workers` and
+  `Config::no_fsync`; `hf::fetch::fetch_hashed` takes an `fsync` flag.
+
+### Changed
+
+- Hashing a large file (`pf seed`, `pf submit`, `pf work`) runs its v1 pieces, v2 leaves and sha256 on
+  separate threads: about 2.9x faster for one big file, about 2.3x for many files at once. The torrent
+  and its infohashes are unchanged.
+- Hugging Face and web-seed downloads are hashed while they arrive instead of read back afterwards, and
+  written through a 4 MiB buffer: download plus check is about 1.7x faster on a fast link.
+- Faster offline lookups: one repo in the cached index (about 8x), `pf origin --index` (about 2x), and
+  `pf dedupe` on an already hardlinked cache (each inode is read once, about 4x).
+- `pf keep` publish stops waiting for a node that has not acknowledged its put after one query timeout
+  (3 s), instead of the full 60 s.
+- Torrent clients are probed at once, so one that does not answer no longer delays the others.
+- Library: `hf::fetch::fetch_hashed` downloads and returns the file's digest in the same pass.
+
 ## [0.3.0] - 2026-12-14
 
 ### Added

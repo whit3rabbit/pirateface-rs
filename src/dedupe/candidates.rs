@@ -30,7 +30,7 @@ pub(crate) struct Entry {
 
 /// What a blob was when the scan listed it. `apply` replaces a blob, or links onto a target, only
 /// while this still holds, so nothing changed after it was hashed is ever swapped out.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) struct Stamp {
     pub dev: u64,
     pub ino: u64,

@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::Path;
 use std::sync::LazyLock;
 
-use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
+use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, percent_decode_str, utf8_percent_encode};
 use regex::Regex;
 
 use crate::api::TRACKERS;
@@ -205,6 +205,55 @@ pub fn dates(dir: &Path) -> Vec<String> {
     found.into_iter().collect()
 }
 
+/// Whether any `ws=` value of `query`, decoded as `query_pairs` decodes it, contains `name`. A cheap
+/// necessary condition for `web_seed_from` to name a repo called `name`: the URL parser keeps path
+/// characters as they are, except that it drops tabs and newlines, so those are dropped here too.
+fn ws_mentions(query: &str, name: &str) -> bool {
+    // Fast reject without decoding: the name is not there literally, and no escape could spell part of
+    // it or a dropped tab or newline (shards escape only ':' and '/' in practice).
+    if !query.contains(name) && !may_hide_name(query) {
+        return false;
+    }
+    let decode = |v: &str| {
+        percent_decode_str(&v.replace('+', " "))
+            .decode_utf8_lossy()
+            .into_owned()
+    };
+    query.split('&').any(|p| {
+        let (k, v) = p.split_once('=').unwrap_or((p, ""));
+        if decode(k) != "ws" {
+            return false;
+        }
+        let v = decode(v);
+        if v.contains(['\t', '\n', '\r']) {
+            v.replace(['\t', '\n', '\r'], "").contains(name)
+        } else {
+            v.contains(name)
+        }
+    })
+}
+
+/// Whether `query` has a %XX escape of a character a repo name or a URL-dropped tab/newline could use.
+fn may_hide_name(query: &str) -> bool {
+    let b = query.as_bytes();
+    let hex = |c: u8| (c as char).to_digit(16);
+    b.iter().enumerate().any(|(i, &c)| {
+        c == b'%'
+            && match (
+                b.get(i + 1).and_then(|&h| hex(h)),
+                b.get(i + 2).and_then(|&l| hex(l)),
+            ) {
+                (Some(h), Some(l)) => {
+                    let d = (h * 16 + l) as u8;
+                    d.is_ascii_alphanumeric()
+                        || matches!(d, b'-' | b'.' | b'_' | b'~' | b'\t' | b'\n' | b'\r')
+                        || d >= 0x80
+                }
+                _ => false,
+            }
+    })
+}
+
 /// One validated shard line, before anything is kept from it.
 struct Line<'a> {
     date: &'a str,
@@ -224,9 +273,12 @@ struct Walked<V> {
 /// dropped and re-added later stays listed. Within one shard the last line wins. Only repos `want`
 /// names are kept, as whatever `make` builds: a full Entry is about 0.5 KB, so the callers that need
 /// a count or one repo keep far less (the full map of a 140k-model index is over 100 MB).
+/// `hint`: a repo's name part when only that repo is wanted; lines whose web seed does not mention it
+/// skip the full parse (most of the cost on a 100k-line index).
 fn walk<V>(
     dir: &Path,
     hosts: &BTreeSet<String>,
+    hint: Option<&str>,
     want: impl Fn(&str) -> bool,
     make: impl Fn(Line<'_>) -> V,
 ) -> Walked<V> {
@@ -248,6 +300,9 @@ fn walk<V>(
             let Some((_, query)) = line.trim().split_once('?') else {
                 continue;
             };
+            if hint.is_some_and(|name| !ws_mentions(query, name)) {
+                continue;
+            }
             let pairs = query_pairs(query);
             let Some((repo, commit, ws)) = web_seed_from(&pairs, hosts) else {
                 continue;
@@ -299,12 +354,13 @@ fn parsed(walked: Walked<Entry>) -> Parsed {
 /// Every repo the cached copy lists. Costs about 0.7 KB of memory per model: use `lookup` for one
 /// repo and `summary` for a count.
 pub fn parse(dir: &Path, hosts: &BTreeSet<String>) -> Parsed {
-    parsed(walk(dir, hosts, |_| true, entry))
+    parsed(walk(dir, hosts, None, |_| true, entry))
 }
 
 /// `parse`, keeping only `repo`: the same answer for it, without holding every other model.
 pub fn lookup(dir: &Path, hosts: &BTreeSet<String>, repo: &str) -> Parsed {
-    parsed(walk(dir, hosts, |r| r == repo, entry))
+    let name = repo.rsplit('/').next().unwrap_or(repo);
+    parsed(walk(dir, hosts, Some(name), |r| r == repo, entry))
 }
 
 /// How many models the cached copy lists, without building their magnets.
@@ -318,7 +374,7 @@ pub struct Summary {
 }
 
 pub fn summary(dir: &Path, hosts: &BTreeSet<String>) -> Summary {
-    let walked = walk(dir, hosts, |_| true, |_| ());
+    let walked = walk(dir, hosts, None, |_| true, |_| ());
     Summary {
         models: walked.found.len(),
         broken: walked.broken,

@@ -306,3 +306,32 @@ async fn same_blob_twice_is_fetched_once() {
     );
     hf.verify().await;
 }
+
+#[tokio::test]
+async fn no_fsync_still_checks_every_byte() {
+    let dir = tempfile::tempdir().unwrap();
+    let site = site_not_listed().await;
+    let req = Request {
+        repo: "org/model".into(),
+        ..Request::default()
+    };
+    let good = hf_server(BODY, &sha(BODY)).await;
+    let mut cfg = common::config(&site.uri(), &good.uri(), dir.path());
+    cfg.no_fsync = true;
+    let out = Downloader::new(cfg).unwrap().download(&req).await.unwrap();
+    assert_eq!(std::fs::read(&out.files[0].local).unwrap(), BODY);
+
+    let bad_dir = tempfile::tempdir().unwrap();
+    let bad = hf_server(b"tampered bytes of same-ish size", &sha(BODY)).await;
+    let mut cfg = common::config(&site.uri(), &bad.uri(), bad_dir.path());
+    cfg.no_fsync = true;
+    let err = Downloader::new(cfg)
+        .unwrap()
+        .download(&req)
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(err, Error::Verify { .. } | Error::Unavailable(_)),
+        "{err}"
+    );
+}

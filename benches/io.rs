@@ -11,7 +11,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use criterion::{Criterion, Throughput, criterion_group, criterion_main};
-use pirateface::hf::fetch::fetch_to;
+use pirateface::hf::fetch::{fetch_hashed, fetch_to};
 use pirateface::util::hash::{Fingerprint, verify_file};
 use sha2::{Digest, Sha256};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -95,6 +95,24 @@ fn download(c: &mut Criterion) {
             ))
             .unwrap();
             assert!(verify_file(&tmp, &fp).unwrap());
+        })
+    });
+    g.bench_function("fetch_hashed_256MiB", |b| {
+        b.iter(|| {
+            let _ = std::fs::remove_file(&tmp);
+            let digest = rt
+                .block_on(fetch_hashed(
+                    || client.get(&url),
+                    &tmp,
+                    Some(SIZE as u64),
+                    Duration::from_secs(30),
+                    &|_| {},
+                    &CancellationToken::new(),
+                    Some(fp.hasher(SIZE as u64)),
+                    true,
+                ))
+                .unwrap();
+            assert_eq!(digest.as_deref(), Some(fp.hex()));
         })
     });
     g.finish();

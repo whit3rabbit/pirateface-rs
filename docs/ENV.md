@@ -58,6 +58,9 @@ settings (`HF_HUB_OFFLINE`, `HF_HUB_DISABLE_*`, `HF_XET_*` and so on) are not re
 | `PF_METADATA_TIMEOUT` | `30` | Seconds a magnet may wait for its file list. | Config |
 | `PF_STALL_TIMEOUT` | `60` | Seconds without progress before a file falls back to Hugging Face. | Config |
 | `PF_ONLY_STALL_TIMEOUT` | `600` | The stall limit when only Pirate Face has the repo. | Config |
+| `PF_MAX_WORKERS` | `8` | pf only. Files downloaded at once, 1 to 32, when `--max-workers` (or a library request's `concurrency`) is not given. More helps many small files on a slow round trip. | Config |
+| `PF_NO_FSYNC` | off | pf only. Skip the fsync before a downloaded file is moved into the cache: much faster for many small files. Every byte is still hashed and checked first; the cost is that after a power cut or crash a cached file can have the right name and size but wrong bytes. Python never fsyncs. See README "Speed settings". | Config |
+| `PF_CONNECTIONS` | `1` | pf only. HTTP connections per file for Hugging Face and web-seed downloads of 64 MiB or more, 1 to 8. Each fetches 32 MiB byte ranges; the file is still hashed and checked before it is placed. Helps when one connection is capped below your link. A partial file from an earlier single-connection run still resumes over one connection; a failed multi-connection download starts over. | Config |
 
 ## Sharing and network
 

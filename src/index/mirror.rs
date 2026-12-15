@@ -14,6 +14,7 @@ use crate::error::{Error, Result};
 use crate::torrent::{Magnet, TorrentMeta};
 use crate::util::atomic::{copy_with, write_bytes};
 use crate::util::hash::sha256_file;
+use sha2::{Digest, Sha256};
 
 /// Parse the cached copy off the async runtime (shards can be tens of MB).
 pub async fn load(config: &Config) -> Parsed {
@@ -212,15 +213,27 @@ pub async fn sync(dl: &Downloader) -> Result<Option<String>> {
     for (_, _, f) in &files {
         let name = f.path.rsplit('/').next().unwrap_or(&f.path).to_owned();
         let dest = dir.join(&name);
-        if let Some(d) = unchanged(&dest, f.size, state.digests.get(&name)) {
+        // Hashing and copying shards (tens of MB) run off the async workers.
+        let (path, size, recorded) = (dest.clone(), f.size, state.digests.get(&name).cloned());
+        let same = tokio::task::spawn_blocking(move || unchanged(&path, size, recorded.as_ref()))
+            .await
+            .map_err(|e| Error::Other(e.to_string()))?;
+        if let Some(d) = same {
             state.digests.insert(name, d);
             continue;
         }
         let src = swarm
             .fetch(&ctx, f, config.stall_timeout, &|_| {}, &dl.cancel)
             .await?;
-        copy_with(&src, &dest, |_| {})?;
-        state.digests.insert(name, sha256_file(&dest)?);
+        // One read: hash the bytes as they are copied.
+        let digest = tokio::task::spawn_blocking(move || -> Result<String> {
+            let mut h = Sha256::new();
+            copy_with(&src, &dest, |chunk| h.update(chunk))?;
+            Ok(hex::encode(h.finalize()))
+        })
+        .await
+        .map_err(|e| Error::Other(e.to_string()))??;
+        state.digests.insert(name, digest);
     }
     let listed: HashSet<&str> = files
         .iter()

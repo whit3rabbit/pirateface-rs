@@ -295,15 +295,17 @@ where
 }
 
 /// The clients that answer, in probe order Transmission, qBittorrent, spill. A refused login is said once.
+/// Probed at once: one that does not answer costs its timeout once, not again for each after it.
 pub async fn running() -> Vec<Client> {
+    let tr = probe(Transmission::connect(), Client::Transmission);
+    let qb = probe(QBittorrent::connect(), Client::QBittorrent);
+    #[cfg(unix)]
+    let sp = probe(Spill::connect(), Client::Spill);
+    #[cfg(not(unix))]
+    let sp = async { Ok(None) };
+    let (tr, qb, sp) = tokio::join!(tr, qb, sp);
     let mut found = Vec::new();
-    let tried = [
-        probe(Transmission::connect(), Client::Transmission).await,
-        probe(QBittorrent::connect(), Client::QBittorrent).await,
-        #[cfg(unix)]
-        probe(Spill::connect(), Client::Spill).await,
-    ];
-    for t in tried {
+    for t in [tr, qb, sp] {
         match t {
             Ok(Some(c)) => found.push(c),
             Ok(None) => {}

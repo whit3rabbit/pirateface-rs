@@ -24,9 +24,16 @@ pub(crate) fn hash_entries(entries: &[Entry], errors: &mut Vec<String>) -> Hashe
     let mut stamps = HashMap::new();
     let mut by_digest: ByDigest = Vec::new();
     let mut index: HashMap<String, usize> = HashMap::new();
+    // Hardlinked blobs (a store blob and the per-repo names linked to it) are one inode: read it once.
+    // Keyed by the whole listing stamp, so only names that listed as the same unchanged file share it.
+    let mut read: HashMap<Stamp, String> = HashMap::new();
     for e in hash_candidates(entries) {
-        let digest = match sha256_file(&e.path) {
-            Ok(d) => d,
+        let memo = read.get(&e.stamp()).cloned();
+        let digest = match memo.map_or_else(|| sha256_file(&e.path), Ok) {
+            Ok(d) => {
+                read.insert(e.stamp(), d.clone());
+                d
+            }
             Err(err) => {
                 let msg = match &err {
                     Error::Io { path, source } => os_error(source, path),

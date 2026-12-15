@@ -6,6 +6,7 @@ mod collect;
 pub mod json;
 mod labels;
 mod lookup;
+mod probe;
 mod pyfmt;
 
 use std::collections::HashMap;

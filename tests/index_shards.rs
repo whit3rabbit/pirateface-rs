@@ -306,3 +306,41 @@ fn summary_and_lookup_agree_with_parse() {
     write(d, "removed-2026-12-04.txt", &["not a hash"]);
     assert!(agree(d).broken);
 }
+
+/// `lookup` skips lines whose web seed cannot name the repo before parsing them; it must still find
+/// every repo `parse` finds, however the shard escapes it.
+#[test]
+fn lookup_prefilter_misses_nothing_parse_finds() {
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    let ws = "https%3A%2F%2Fpirateface.co%2Fapi%2Fws%2F";
+    write(
+        d,
+        "2026-12-01.txt",
+        &[
+            // Letters escaped in the query, and in the key.
+            &format!("magnet:?xt=urn:btih:{HASH}&ws={ws}acme%2F%6Dodel"),
+            &format!("magnet:?xt=urn:btih:{HASH2}&%77s={ws}acme%2Fother"),
+            // A tab the URL parser drops from the path.
+            &format!("magnet:?xt=urn:btih:{HASH3}&ws={ws}org%2Fta%09bbed"),
+            // Two web seeds: never trusted, whatever the prefilter says.
+            &format!("magnet:?xt=urn:btih:{HASH}&ws={ws}dup%2Fname&ws={ws}dup%2Fname"),
+            &line("plain/repo"),
+        ],
+    );
+    write(d, "removed-2026-12-01.txt", &[]);
+    let all = parse(d, &hosts());
+    let mut names: Vec<&String> = all.entries.keys().collect();
+    names.sort();
+    assert_eq!(
+        names,
+        ["acme/model", "acme/other", "org/tabbed", "plain/repo"],
+        "the fixture covers what it means to"
+    );
+    for (repo, entry) in &all.entries {
+        let one = lookup(d, &hosts(), repo);
+        assert_eq!(one.entries.get(repo), Some(entry), "{repo}");
+        assert_eq!(one.entries.len(), 1);
+    }
+    assert!(lookup(d, &hosts(), "dup/name").entries.is_empty());
+}

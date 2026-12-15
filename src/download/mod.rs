@@ -5,6 +5,7 @@
 pub mod context;
 pub mod events;
 mod file;
+mod http;
 pub mod plan;
 
 use std::path::PathBuf;
@@ -31,12 +32,12 @@ pub struct Request {
     pub files: Vec<String>,
     /// Put files here instead of the hub cache.
     pub local_dir: Option<PathBuf>,
-    /// Files downloaded at once; 0 means `DEFAULT_CONCURRENCY`.
+    /// Files downloaded at once; 0 means `Config::max_workers` (`PF_MAX_WORKERS`, default 8).
     pub concurrency: usize,
 }
 
 /// Files downloaded at once when a request does not say: the Python client's `pf download` fetches 8
-/// at a time (huggingface_hub's snapshot_download default).
+/// at a time (huggingface_hub's snapshot_download default). `PF_MAX_WORKERS` overrides it.
 pub const DEFAULT_CONCURRENCY: usize = 8;
 
 #[derive(Debug, Clone)]
@@ -195,7 +196,7 @@ impl Downloader {
             }
         };
         let concurrency = match req.concurrency {
-            0 => DEFAULT_CONCURRENCY,
+            0 => self.config.max_workers,
             n => n,
         };
         let files: Vec<FileOutcome> = stream::iter(plan.files.iter().cloned())

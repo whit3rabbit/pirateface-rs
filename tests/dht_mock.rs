@@ -133,3 +133,42 @@ async fn lookup_respects_its_deadline() {
     );
     assert!(started.elapsed() < Duration::from_secs(3));
 }
+
+/// A node that hands out a token but never acknowledges the put costs one query timeout, not the
+/// caller's whole put budget.
+#[tokio::test]
+async fn a_silent_put_costs_one_query_timeout() {
+    let behaviors: Vec<Behavior> = (0..10)
+        .map(|i| {
+            if i % 2 == 0 {
+                Behavior::Honest
+            } else {
+                Behavior::DropPut
+            }
+        })
+        .collect();
+    let (router, _nodes) = network(&behaviors).await;
+    let dht = client(&router).await;
+    let sk = key::signing_key(REPO);
+    let pk = sk.verifying_key().to_bytes();
+    let found = dht
+        .get_mutable(&pk, b"pf-keep/v1", Duration::from_secs(10))
+        .await;
+    let start = Instant::now();
+    let stored = dht
+        .put_mutable(
+            &sk,
+            b"pf-keep/v1",
+            b"{}",
+            1,
+            &found,
+            Duration::from_secs(30),
+        )
+        .await;
+    assert!(stored > 0, "the honest nodes still store it");
+    assert!(
+        start.elapsed() < Duration::from_secs(3),
+        "{:?}",
+        start.elapsed()
+    );
+}

@@ -8,6 +8,7 @@ use std::path::Path;
 use flate2::read::MultiGzDecoder;
 
 use super::json::Json;
+use super::probe::Sha256Probe;
 use super::pyfmt::{bytes_repr, os_error};
 use crate::api::{MAX_HASHES_PER_CALL, SiteClient};
 use crate::error::{Error, Result};
@@ -124,17 +125,18 @@ pub fn load_index(
         if line.is_empty() {
             continue;
         }
-        let obj: Json = match serde_json::from_str(line) {
+        // Most rows are for other files: read only their sha256, and build the full row for a match.
+        let probe: Sha256Probe = match serde_json::from_str(line) {
             Ok(v) => v,
             Err(e) => {
                 note(format!("warning: {} line {}: {e}", path.display(), i + 1));
                 continue;
             }
         };
-        let Some(digest) = obj.get("sha256").and_then(Json::as_str) else {
+        let Some(digest) = probe.0 else {
             continue;
         };
-        if !is_hex(digest, 64) {
+        if !is_hex(&digest, 64) {
             continue;
         }
         let digest = digest.to_ascii_lowercase();
@@ -144,6 +146,9 @@ pub fn load_index(
                     "trust index matched more than maximum allowed rows".into(),
                 ));
             }
+            // The probe accepted this line, and it refuses exactly what `Json` refuses.
+            let obj: Json =
+                serde_json::from_str(line).map_err(|e| Error::Unreadable(e.to_string()))?;
             kept += 1;
             rows.entry(digest).or_default().push(obj);
         }

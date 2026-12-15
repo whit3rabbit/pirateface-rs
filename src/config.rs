@@ -60,6 +60,34 @@ pub struct Config {
     pub listen_addr: SocketAddr,
     /// Quiet output (`PF_QUIET`).
     pub quiet: bool,
+    /// HTTP connections that fetch one large Hugging Face or web-seed file at once, 1 to
+    /// `MAX_CONNECTIONS` (`PF_CONNECTIONS`, default 1). Also `pf work`'s `--connections` default.
+    pub connections: usize,
+    /// Files downloaded at once when a request leaves it at 0, 1 to `MAX_WORKERS` (`PF_MAX_WORKERS`,
+    /// default 8, the Python client's `snapshot_download` worker count).
+    pub max_workers: usize,
+    /// Skip the fsync before a downloaded file is moved into place (`PF_NO_FSYNC`). Faster for many
+    /// small files; after a crash a cached file can have the right size and the wrong bytes.
+    pub no_fsync: bool,
+}
+
+/// Most files downloaded at once.
+pub const MAX_WORKERS: usize = 32;
+
+/// Most HTTP connections per file: the cap the Python client's `pf work` sets.
+pub const MAX_CONNECTIONS: usize = 8;
+
+/// A whole number from 1 to `max`, or `default` when unset or blank.
+fn env_count(env: Env, name: &str, default: usize, max: usize) -> Result<usize> {
+    let Some(raw) = env_nonempty(env, name) else {
+        return Ok(default);
+    };
+    match raw.trim().parse::<usize>() {
+        Ok(n) if (1..=max).contains(&n) => Ok(n),
+        _ => Err(Error::Invalid(format!(
+            "{name} must be a whole number from 1 to {max}, not {raw:?}"
+        ))),
+    }
 }
 
 /// One environment lookup. Edition 2024 makes `std::env::set_var` unsafe (forbidden in this crate), so
@@ -249,6 +277,14 @@ impl Config {
             use_swarm: !flag("PF_NO_SWARM"),
             listen_addr: listen_addr(env_nonempty("PF_LISTEN").as_deref(), flag("PF_NO_INCOMING"))?,
             quiet: flag("PF_QUIET"),
+            connections: env_count(env, "PF_CONNECTIONS", 1, MAX_CONNECTIONS)?,
+            no_fsync: flag("PF_NO_FSYNC"),
+            max_workers: env_count(
+                env,
+                "PF_MAX_WORKERS",
+                crate::download::DEFAULT_CONCURRENCY,
+                MAX_WORKERS,
+            )?,
         })
     }
 

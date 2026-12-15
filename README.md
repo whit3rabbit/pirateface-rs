@@ -211,6 +211,33 @@ and the torrent's piece hashes are the only check (the CLI says so).
 
 [docs/ENV.md](docs/ENV.md) lists every variable, with defaults and how each compares to the Python client.
 
+### Speed settings
+
+The defaults are safe and good on most links. Three opt-in settings trade something for speed on
+Hugging Face and web-seed downloads; [docs/BENCHMARKS.md](docs/BENCHMARKS.md) has the measurements.
+
+| Variable | Default | Turn it on when | Cost |
+| --- | --- | --- | --- |
+| `PF_MAX_WORKERS=32` | 8 | A repo has many small files and each request takes a while (a far server) | More connections at once to the host |
+| `PF_CONNECTIONS=4` (to 8) | 1 | One connection is capped below your link, as CDNs often do: large files fetch in 32 MiB ranges at once | Slower on a link with no such cap; a failed download starts over instead of resuming |
+| `PF_NO_FSYNC=1` | off | Many small files on a fast link, where waiting for the drive dominates | Crash safety, see below |
+
+Why `PF_NO_FSYNC` is off by default: before a downloaded file is moved into the cache under its final
+name, pf waits for the drive to confirm the bytes are stored (fsync; on macOS a full flush of the
+drive's cache). That wait is most of the time for a small file: 500 files of 64 KiB took 2.0 s with it
+and 0.2 s without. Every byte is still hashed and checked against Hugging Face before the move, so a
+bad download is never placed. What the fsync guards against is a power cut or crash right after the
+move: the file can then be left with the right name and size but bytes that never reached the drive,
+and pf trusts a cached file by its name and size without hashing it again (huggingface_hub does not
+rehash either). If
+that happens, delete the repo's folder in the cache and download again. The Python client does not
+fsync at all, so `PF_NO_FSYNC=1` matches its behaviour.
+
+```bash
+PF_NO_FSYNC=1 PF_MAX_WORKERS=32 pf download org/model-with-many-files
+PF_CONNECTIONS=8 pf download org/big-model --hf-first
+```
+
 ## Library
 
 ```toml
@@ -314,7 +341,9 @@ Parity target: upstream `pirateface_cli` at commit `9c5c4e1` (0.3.2, 2026-12-15)
   infohash. v2-only swarms run only in an external client (qBittorrent or spill).
 - Modes Python limits to qBittorrent (`--from-cache`, `--upgrade`, per-file swarms, `index --add`) also
   work with spill.
-- `pf download` adds `--max-workers N` (files at once, default 8) and `-q/--quiet`.
+- `pf download` adds `--max-workers N` (files at once, default 8, or `PF_MAX_WORKERS`) and `-q/--quiet`.
+- Downloads are fsynced before they are placed in the cache (Python does not; `PF_NO_FSYNC=1` skips it),
+  and a large file can be fetched over several connections (`PF_CONNECTIONS`). See Speed settings.
 - `pf work`: a 429, 5xx or redirect answer to a direct lease renewal keeps the lease and pauses (Python
   counts it as lost and gives the job back). After a submission that fails for a reason worth retrying,
   pf renews the lease before pausing, so a finished job is not lost to the 10-minute lapse.
