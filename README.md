@@ -215,7 +215,7 @@ and the torrent's piece hashes are the only check (the CLI says so).
 
 ```toml
 [dependencies]
-pirateface-rs = { version = "0.2", default-features = false, features = ["torrent"] }
+pirateface-rs = { version = "0.3", default-features = false, features = ["torrent"] }
 ```
 
 The package is `pirateface-rs`; in code the library is `pirateface`.

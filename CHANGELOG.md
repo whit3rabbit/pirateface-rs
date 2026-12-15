@@ -4,7 +4,7 @@ All notable changes to `pirateface-rs`. The format follows [Keep a Changelog](ht
 and the crate uses [Semantic Versioning](https://semver.org/). The version tracks the minimum client
 version the Pirate Face site accepts (`/api/cli`).
 
-## [Unreleased]
+## [0.3.0] - 2026-12-14
 
 ### Added
 
@@ -20,6 +20,9 @@ version the Pirate Face site accepts (`/api/cli`).
   v1.1, upstream 0.3.2): `pf work` always, and `pf seed`/`pf submit` when given a full commit and no
   `--name`. Same-named repos of different orgs, and pinned commits of one repo, no longer share a
   folder. Existing torrents and their infohashes are unchanged.
+- Library: `work::Job::model_name` is replaced by `Job::torrent_name`, which returns that packing
+  name. New: `util::paths::packing_name`, `util::skip`, `work::validate_name` and
+  `seed::package::link_under`.
 
 ### Fixed
 
@@ -201,5 +204,5 @@ binaries are `pf` and `pirateface`.
 
 Development version, never published.
 
-[Unreleased]: https://github.com/whit3rabbit/pirateface-rs/compare/v0.2.0...HEAD
+[0.3.0]: https://github.com/whit3rabbit/pirateface-rs/releases/tag/v0.3.0
 [0.2.0]: https://github.com/whit3rabbit/pirateface-rs/releases/tag/v0.2.0

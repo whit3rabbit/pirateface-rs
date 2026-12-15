@@ -1,8 +1,13 @@
 # Releasing
 
-How to cut a `vX.Y.Z` release of `pirateface-rs`. A pushed tag publishes to crates.io through
-`.github/workflows/release.yml`, and a published version can never be replaced or reused, so do every
-step below before the tag exists.
+How to cut a `vX.Y.Z` release of `pirateface-rs`. A pushed tag runs `.github/workflows/release.yml`,
+which publishes to crates.io, makes the GitHub release (binaries, `.deb` packages, `SHA256SUMS`) and
+updates the Homebrew tap. A published version can never be replaced or reused, so do every step below
+before the tag exists.
+
+The workflow needs two secrets: `CARGO_REGISTRY_TOKEN` (the `crates-io` environment or the repository)
+and `HOMEBREW_TAP_TOKEN` (write access to `whit3rabbit/homebrew-tap`; without it only the tap update is
+skipped). The install scripts and the formula take the version from the release, so they need no edit.
 
 Below, `X.Y.Z` is the new version. Set it once in your shell:
 
