@@ -1,6 +1,6 @@
 [package]
 name = "pirateface-rs"
-version = "0.3.1"
+version = "0.4.0"
 edition = "2024"
 rust-version = "1.100"
 description = "Unofficial Rust port of the Pirate Face CLI: download Hugging Face models over BitTorrent from Pirate Face seeders, with Hugging Face fallback"

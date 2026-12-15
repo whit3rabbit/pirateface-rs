@@ -244,7 +244,7 @@ PF_CONNECTIONS=8 pf download org/big-model --hf-first
 
 ```toml
 [dependencies]
-pirateface-rs = { version = "0.3", default-features = false, features = ["torrent"] }
+pirateface-rs = { version = "0.4", default-features = false, features = ["torrent"] }
 ```
 
 The package is `pirateface-rs`; in code the library is `pirateface`.

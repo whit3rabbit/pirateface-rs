@@ -11,7 +11,7 @@ crate; "Python" is the upstream client, [pirateface_cli](https://github.com/pira
 
 | Date | Benchmark | Compared | Commit and version | Before / other | After / pf | Result |
 | --- | --- | --- | --- | ---: | ---: | ---: |
-| 2026-12-15 | 200 x 256 KiB download, 20 ms RTT, 40 MB/s per connection | Python vs pf defaults | Python `3470e25` (0.3.0) / pf `d362ec6` (released as 0.3.1) | 1.67 s | 0.73 s | 2.3x |
+| 2026-12-15 | 200 x 256 KiB download, 20 ms RTT, 40 MB/s per connection | Python vs pf defaults | Python `3470e25` (0.3.0) / pf `d362ec6` (released as 0.4.0) | 1.67 s | 0.73 s | 2.3x |
 | 2026-12-15 | same, pf `PF_NO_FSYNC=1 PF_MAX_WORKERS=32` | Python vs pf | same | 1.67 s | 0.24 s | 7.0x |
 | 2026-12-15 | 500 x 64 KiB download, loopback | Python vs pf defaults (fsync on) | same | 0.66 s | 0.26 s | 2.5x |
 | 2026-12-15 | same, pf `PF_NO_FSYNC=1 PF_MAX_WORKERS=32` | Python vs pf | same | 0.66 s | 0.17 s | 3.9x |
@@ -40,7 +40,7 @@ Notes on the columns:
   number in the files these benchmarks run (`seed/hybrid.py`, `cli.py`, `huggingface/`, `uv.lock`), so
   the numbers stand for it too.
 - `d362ec6` is the group flush described below (`src/util/durable.rs`), on top of `013af40`. Both are
-  in 0.3.1. Every Python vs pf row is from one run of `scripts/bench-vs-python.sh all 3` on
+  in 0.4.0. Every Python vs pf row is from one run of `scripts/bench-vs-python.sh all 3` on
   that tree (2026-12-15). The script does not time `PF_NO_FSYNC`; those columns were timed right after
   with the same binary and a copy of its download step.
 - Before the group flush, pf at defaults took 1.28 s on small-wan and 1.94 s on small-local (run of
