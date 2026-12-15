@@ -11,7 +11,7 @@ crate; "Python" is the upstream client, [pirateface_cli](https://github.com/pira
 
 | Date | Benchmark | Compared | Commit and version | Before / other | After / pf | Result |
 | --- | --- | --- | --- | ---: | ---: | ---: |
-| 2026-12-15 | 200 x 256 KiB download, 20 ms RTT, 40 MB/s per connection | Python vs pf defaults | Python `3470e25` (0.3.0) / pf `013af40`+group flush (0.3.0) | 1.67 s | 0.73 s | 2.3x |
+| 2026-12-15 | 200 x 256 KiB download, 20 ms RTT, 40 MB/s per connection | Python vs pf defaults | Python `3470e25` (0.3.0) / pf `d362ec6` (released as 0.3.1) | 1.67 s | 0.73 s | 2.3x |
 | 2026-12-15 | same, pf `PF_NO_FSYNC=1 PF_MAX_WORKERS=32` | Python vs pf | same | 1.67 s | 0.24 s | 7.0x |
 | 2026-12-15 | 500 x 64 KiB download, loopback | Python vs pf defaults (fsync on) | same | 0.66 s | 0.26 s | 2.5x |
 | 2026-12-15 | same, pf `PF_NO_FSYNC=1 PF_MAX_WORKERS=32` | Python vs pf | same | 0.66 s | 0.17 s | 3.9x |
@@ -22,25 +22,25 @@ crate; "Python" is the upstream client, [pirateface_cli](https://github.com/pira
 | 2026-12-15 | same, pf `PF_CONNECTIONS=8` | Python vs pf | same | 6.96 s | 1.14 s | 6.1x |
 | 2026-12-15 | Hybrid torrent build, 1 x 1 GiB, with sha256 | Python vs pf | same | 1.09 s | 0.43 s | 2.5x |
 | 2026-12-15 | Hybrid torrent build, 16 x 64 MiB, 4 threads, with sha256 | Python vs pf | same | 0.77 s | 0.12 s | 6.4x |
-| 2026-12-14 | `build_from` 1 x 256 MiB, 1 thread | pf before vs after | `612f10a` (0.3.0) vs `612f10a`+changes | 800 MiB/s | 2.29 GiB/s | 2.9x |
+| 2026-12-14 | `build_from` 1 x 256 MiB, 1 thread | pf before vs after | `612f10a` (0.3.0) vs `013af40` | 800 MiB/s | 2.29 GiB/s | 2.9x |
 | 2026-12-14 | `build_from` 16 x 16 MiB, 4 threads | pf before vs after | same | 2.98 GiB/s | 6.93 GiB/s | 2.3x |
 | 2026-12-14 | Download then verify, 256 MiB | pf before vs after | same | 0.91 GiB/s | 1.53 GiB/s | 1.7x |
 | 2026-12-14 | Index lookup, one repo in 100k lines | pf before vs after | same | 98 ms | 12.3 ms | 8x |
 | 2026-12-14 | Trust index load, 200k rows | pf before vs after | same | 154 ms | 71 ms | 2.2x |
 | 2026-12-14 | Dedupe scan, hardlinked cache | pf before vs after | same | 235 ms | 53.5 ms | 4.4x |
 | 2026-12-14 | DHT put, one node never acknowledges (bench timeouts) | pf before vs after | same | 5.00 s | 0.31 s | 16x |
-| 2026-12-14 | 500 x 64 KiB download, loopback, pf defaults (fsync on), macOS | pf before vs after | `013af40` (0.3.0) vs `013af40`+group flush | 1.71 s | 0.26 s | 6.6x |
+| 2026-12-14 | 500 x 64 KiB download, loopback, pf defaults (fsync on), macOS | pf before vs after | `013af40` vs `d362ec6` | 1.71 s | 0.26 s | 6.6x |
 | 2026-12-14 | 200 x 256 KiB download, 20 ms RTT, pf defaults (fsync on), macOS | pf before vs after | same | 1.35 s | 0.74 s | 1.8x |
 
 Notes on the columns:
 
-- `612f10a`+changes is the uncommitted change set this document describes, on top of `612f10a` (crate
-  version 0.3.0). Replace it with the commit id once it is committed.
+- `013af40` is the first change set this document describes (hashing, hashed downloads, lookups, the
+  DHT put, the speed settings), on top of `612f10a` (crate version 0.3.0).
 - Python `3470e25` is 0.3.0. The README's parity target, `9c5c4e1` (0.3.2), changes only its version
   number in the files these benchmarks run (`seed/hybrid.py`, `cli.py`, `huggingface/`, `uv.lock`), so
   the numbers stand for it too.
-- `013af40`+group flush is the group flush described below (`src/util/durable.rs`), uncommitted, on
-  top of `013af40`. Every Python vs pf row is from one run of `scripts/bench-vs-python.sh all 3` on
+- `d362ec6` is the group flush described below (`src/util/durable.rs`), on top of `013af40`. Both are
+  in 0.3.1. Every Python vs pf row is from one run of `scripts/bench-vs-python.sh all 3` on
   that tree (2026-12-15). The script does not time `PF_NO_FSYNC`; those columns were timed right after
   with the same binary and a copy of its download step.
 - Before the group flush, pf at defaults took 1.28 s on small-wan and 1.94 s on small-local (run of
@@ -109,7 +109,7 @@ and v2 infohashes from both clients (1 GiB folder, random bytes each run: `c0e1f
 
 ## Library micro-benchmarks in full
 
-Before = `612f10a` (0.3.0), after = `612f10a`+changes. Criterion, 10 to 100 samples.
+Before = `612f10a` (0.3.0), after = `013af40`. Criterion, 10 to 100 samples.
 
 | Bench | Before | After | Change |
 | --- | ---: | ---: | ---: |

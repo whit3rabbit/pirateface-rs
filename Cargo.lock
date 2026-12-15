@@ -2710,7 +2710,7 @@ checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
 
 [[package]]
 name = "pirateface-bindings-shared"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "hex",
  "pirateface-rs",
@@ -2725,7 +2725,7 @@ dependencies = [
 
 [[package]]
 name = "pirateface-c"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "hex",
  "pirateface-bindings-shared",
@@ -2739,7 +2739,7 @@ dependencies = [
 
 [[package]]
 name = "pirateface-node"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "napi",
  "napi-build",
@@ -2749,7 +2749,7 @@ dependencies = [
 
 [[package]]
 name = "pirateface-rs"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "anyhow",
  "clap",
@@ -2785,7 +2785,7 @@ dependencies = [
 
 [[package]]
 name = "pirateface-uniffi"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "pirateface-bindings-shared",
  "thiserror 2.0.21",

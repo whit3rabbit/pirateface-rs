@@ -1,6 +1,6 @@
 {
   "name": "pirateface-rs",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Unofficial Rust port of the Pirate Face client for Node: download Hugging Face models over BitTorrent, with Hugging Face fallback",
   "license": "MIT",
   "repository": "https://github.com/whit3rabbit/pirateface-rs",
