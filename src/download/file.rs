@@ -17,6 +17,20 @@ use crate::util::hash::{Fingerprint, verify_file};
 const LOCK_POLL: Duration = Duration::from_millis(200);
 
 impl Downloader {
+    /// Hugging Face is the source after the swarm, so giving up on a poor swarm costs nothing.
+    fn hf_follows_swarm(&self, plan: &Plan) -> bool {
+        plan.hf_can_serve() && !self.config.hf_first
+    }
+
+    /// Nobody seeds the repo and Hugging Face has it. Python need not skip: its web seed sends bytes
+    /// next to the peers, while here every file would wait out the stall limit first.
+    pub(super) fn skips_swarm(&self, plan: &Plan, ctx: &SwarmContext) -> bool {
+        cfg!(feature = "torrent")
+            && self.config.use_swarm
+            && ctx.seeders == Some(0)
+            && self.hf_follows_swarm(plan)
+    }
+
     fn order(
         &self,
         plan: &Plan,
@@ -27,6 +41,7 @@ impl Downloader {
         let swarm = tf.is_some()
             && cfg!(feature = "torrent")
             && self.config.use_swarm
+            && !ctx.is_some_and(|c| self.skips_swarm(plan, c))
             && (f.fingerprint.is_some() || plan.source == PlanSource::IndexStandIn);
         // A web seed has no piece hashes we check, so it needs a fingerprint to compare against.
         let webseed =
@@ -263,7 +278,16 @@ impl Downloader {
             #[cfg(feature = "torrent")]
             (Source::Swarm, Some(ctx), Some(tf)) => {
                 let swarm = self.swarm().await?;
-                let src = swarm.fetch(ctx, tf, stall, &progress, &self.cancel).await?;
+                let src = swarm
+                    .fetch_or_leave(
+                        ctx,
+                        tf,
+                        stall,
+                        self.hf_follows_swarm(plan),
+                        &progress,
+                        &self.cancel,
+                    )
+                    .await?;
                 self.copy_checked(&src, tmp, f, plan.source == PlanSource::IndexStandIn)
                     .await
             }
@@ -365,3 +389,7 @@ fn mismatch(f: &PlannedFile) -> Error {
         actual: "different bytes".into(),
     }
 }
+
+#[cfg(all(test, feature = "torrent"))]
+#[path = "file_tests.rs"]
+mod tests;

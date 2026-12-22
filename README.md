@@ -210,9 +210,14 @@ BitTorrent v2, so qBittorrent or spill.
 
 ### How a file is fetched
 
-1. Swarm: the torrent the site lists, joined by its v1 infohash (librqbit).
-2. Pirate Face web seed (BEP 19 over HTTP).
+1. Swarm: the torrent the site lists, joined by its v1 infohash (librqbit). Skipped when the site counts
+   no seeders and Hugging Face has the repo.
+2. Pirate Face web seed (BEP 19 over HTTP). The site currently answers these with a redirect to Hugging
+   Face, which pf refuses (a web seed may not send it to another host), so expect step 3 instead.
 3. Hugging Face.
+
+When Hugging Face can take over, a swarm that sends nothing, or averages under 20 KiB/s, for
+`PF_STALL_TIMEOUT` (60 seconds) is left for the next source.
 
 `--hf-first` (or `PF_HF_FIRST=1`) puts Hugging Face first. Every byte is hashed and must match Hugging
 Face's etag (sha256 for LFS files, git blob sha1 otherwise). A mismatch is discarded and the next
@@ -370,6 +375,9 @@ Parity target: upstream `pirateface_cli` at commit `9c5c4e1` (0.3.2, 2026-12-15)
   At 68 columns and 18 rows the logo appears beside the model, byte progress,
   active sources and file counts. Narrower windows use a compact view. Set `NO_COLOR=1` for ASCII.
   Redirected stderr and quiet mode keep their usual behavior.
+- The web seed is its own step after the swarm (Python's libtorrent fetches from it next to the peers, and
+  follows its redirects). So pf skips a swarm the site counts no seeders for, and leaves one that averages
+  under 20 KiB/s, when Hugging Face can take over; Python's download has neither limit.
 - `pf download` adds `--max-workers N` (files at once, default 8, or `PF_MAX_WORKERS`) and `-q/--quiet`.
 - Downloads are fsynced before they are placed in the cache (Python does not; `PF_NO_FSYNC=1` skips it),
   and a large file can be fetched over several connections (`PF_CONNECTIONS`). See Speed settings.

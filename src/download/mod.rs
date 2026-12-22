@@ -201,6 +201,12 @@ impl Downloader {
                 Err(e) => self.index_context(&plan, e).await,
             }
         };
+        if ctx.as_ref().is_some_and(|c| self.skips_swarm(&plan, c)) {
+            (self.events)(Event::Note(format!(
+                "{}: nobody is seeding it right now; using Hugging Face",
+                plan.repo
+            )));
+        }
         let concurrency = match req.concurrency {
             0 => self.config.max_workers,
             n => n,

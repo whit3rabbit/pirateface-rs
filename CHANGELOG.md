@@ -6,6 +6,19 @@ version the Pirate Face site accepts (`/api/cli`).
 
 ## [Unreleased]
 
+### Changed
+
+- Library: `download::context::SwarmContext` has a `seeders` field, the site's seeder count.
+
+### Fixed
+
+- Downloads no longer wait on BitTorrent when nobody seeds the repo. When the site counts 0 seeders and
+  Hugging Face has the files, pf says so and goes on without the swarm, instead of waiting out
+  `PF_STALL_TIMEOUT` (60 s) and a peer lookup for every file. Not with `--hf-first`, and not for repos
+  only Pirate Face has.
+- A peer sending a few KB/s no longer holds a file for as long as its pieces take. When Hugging Face can
+  take over, a swarm that averages under 20 KiB/s for `PF_STALL_TIMEOUT` is left like a stalled one.
+
 ## [0.4.0] - 2026-12-15
 
 ### Added

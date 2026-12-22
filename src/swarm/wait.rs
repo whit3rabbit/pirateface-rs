@@ -11,15 +11,54 @@ use crate::torrent::TorrentFile;
 
 const POLL: Duration = Duration::from_millis(250);
 
-/// Block until every file in `files` has all its bytes.
+/// Below this a swarm is left for Hugging Face: a peer sending a few KB/s would otherwise hold a file
+/// for as long as its pieces take, since every byte resets the stall clock. A small file waits for
+/// whole pieces (often 4 to 16 MiB) it shares with its neighbours. Smart Seeding's limit.
+const MIN_RATE_BPS: u32 = 20 * 1024;
+
+/// The slowest rate worth waiting for. Under a download cap (0 = none) that low, half the cap: the
+/// user's own limit is not the swarm's fault.
+pub fn min_rate(download_cap: u32) -> u32 {
+    match download_cap {
+        0 => MIN_RATE_BPS,
+        cap => MIN_RATE_BPS.min(cap / 2),
+    }
+}
+
+/// The rate over each `window` in turn, so a swarm that was fast and then died is noticed as soon as
+/// one that never was.
+struct RateWindow {
+    since: Instant,
+    got: u64,
+}
+
+impl RateWindow {
+    /// Why the fetch is too slow, once a whole window averaged under `min` bytes a second.
+    fn too_slow(&mut self, got: u64, window: Duration, min: u32, now: Instant) -> Option<String> {
+        let elapsed = now.saturating_duration_since(self.since);
+        if elapsed <= window {
+            return None;
+        }
+        let secs = elapsed.as_secs_f64();
+        let rate = got.saturating_sub(self.got) as f64 / secs;
+        *self = RateWindow { since: now, got };
+        (rate < f64::from(min))
+            .then(|| format!("averaged {:.1} KiB/s over {secs:.0}s", rate / 1024.0))
+    }
+}
+
+/// Block until every file in `files` has all its bytes. With `min_rate` (bytes a second), a `stall`
+/// long window slower than that is a failure too.
 pub async fn files_complete(
     handle: &ManagedTorrent,
     files: &[&TorrentFile],
     stall: Duration,
+    min_rate: Option<u32>,
     progress: &(dyn Fn(u64) + Send + Sync),
     cancel: &CancellationToken,
 ) -> Result<()> {
     let mut arrivals: Option<Arrivals> = None;
+    let mut window: Option<RateWindow> = None;
     loop {
         let stats = handle.stats();
         if let TorrentStatsState::Error = stats.state {
@@ -47,6 +86,15 @@ pub async fn files_complete(
         if a.idle(now) > stall {
             return Err(Error::Timeout(format!("stalled for {}s", stall.as_secs())));
         }
+        if let TorrentStatsState::Initializing { .. } = stats.state {
+            window = None; // checking files on disk: nothing is meant to arrive
+        } else if let Some(min) = min_rate {
+            let got = a.got();
+            let w = window.get_or_insert(RateWindow { since: now, got });
+            if let Some(why) = w.too_slow(got, stall, min, now) {
+                return Err(Error::Timeout(why));
+            }
+        }
         tokio::select! {
             _ = tokio::time::sleep(POLL) => {}
             _ = cancel.cancelled() => return Err(Error::Cancelled),
@@ -58,10 +106,11 @@ pub async fn file_complete(
     handle: &ManagedTorrent,
     file: &TorrentFile,
     stall: Duration,
+    min_rate: Option<u32>,
     progress: &(dyn Fn(u64) + Send + Sync),
     cancel: &CancellationToken,
 ) -> Result<()> {
-    files_complete(handle, &[file], stall, progress, cancel).await
+    files_complete(handle, &[file], stall, min_rate, progress, cancel).await
 }
 
 /// Bytes arriving from the swarm, for stall and rate checks. librqbit's `progress_bytes` moves only
@@ -146,6 +195,37 @@ fn fetched(stats: &TorrentStats) -> Option<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_trickle_is_too_slow_but_a_working_swarm_is_not() {
+        let t0 = Instant::now();
+        let s = Duration::from_secs;
+        let (window, min) = (s(60), min_rate(0));
+        let fresh = || RateWindow { since: t0, got: 0 };
+        // 5 KiB/s: left once the first window is over, never before.
+        assert_eq!(fresh().too_slow(300 << 10, window, min, t0 + s(60)), None);
+        assert_eq!(
+            fresh()
+                .too_slow(305 << 10, window, min, t0 + s(61))
+                .as_deref(),
+            Some("averaged 5.0 KiB/s over 61s")
+        );
+        // Fast for a window, then a trickle: the first window's bytes do not carry it.
+        let mut w = fresh();
+        assert_eq!(w.too_slow(1 << 30, window, min, t0 + s(61)), None);
+        let trickle = (1 << 30) + (61 << 10);
+        assert_eq!(
+            w.too_slow(trickle, window, min, t0 + s(122)).as_deref(),
+            Some("averaged 1.0 KiB/s over 61s")
+        );
+    }
+
+    #[test]
+    fn a_download_cap_lowers_the_limit() {
+        assert_eq!(min_rate(0), 20 * 1024);
+        assert_eq!(min_rate(5_000_000), 20 * 1024);
+        assert_eq!(min_rate(10_000), 5_000);
+    }
 
     #[test]
     fn received_bytes_count_before_a_piece_is_verified() {
