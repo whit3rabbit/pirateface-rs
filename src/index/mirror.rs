@@ -74,6 +74,7 @@ fn context_from(
         shas: None,
         revision: commit,
         web_seeds,
+        seeders: None,
     }
 }
 

@@ -56,7 +56,7 @@ settings (`HF_HUB_OFFLINE`, `HF_HUB_DISABLE_*`, `HF_XET_*` and so on) are not re
 | `PF_DISABLE` | off | Skip Pirate Face: plain Hugging Face downloads. Python uses it to turn off its `huggingface_hub` hook, which pf does not have. | Config |
 | `PF_NO_SWARM` | off | pf only. No in-process BitTorrent engine; files come from the web seed and Hugging Face. | Config |
 | `PF_METADATA_TIMEOUT` | `30` | Seconds a magnet may wait for its file list. | Config |
-| `PF_STALL_TIMEOUT` | `60` | Seconds without progress before a file falls back to Hugging Face. | Config |
+| `PF_STALL_TIMEOUT` | `60` | Seconds without progress before a file falls back to Hugging Face. pf only: a swarm averaging under 20 KiB/s for this long falls back too. | Config |
 | `PF_ONLY_STALL_TIMEOUT` | `600` | The stall limit when only Pirate Face has the repo. | Config |
 | `PF_MAX_WORKERS` | `8` | pf only. Files downloaded at once, 1 to 32, when `--max-workers` (or a library request's `concurrency`) is not given. More helps many small files on a slow round trip. | Config |
 | `PF_NO_FSYNC` | off | pf only. Skip the fsync before a downloaded file is moved into the cache. Little to gain on macOS, where pf groups these flushes (about 20% for 500 small files); not measured on Linux or Windows, where each file waits for its own. Every byte is still hashed and checked first; the cost is that after a power cut or crash a cached file can have the right name and size but wrong bytes. Python never fsyncs. See README "Speed settings". | Config |

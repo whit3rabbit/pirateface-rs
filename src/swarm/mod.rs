@@ -104,6 +104,21 @@ impl Swarm {
         progress: &(dyn Fn(u64) + Send + Sync),
         cancel: &CancellationToken,
     ) -> Result<PathBuf> {
+        self.fetch_or_leave(ctx, file, stall, false, progress, cancel)
+            .await
+    }
+
+    /// `fetch`; with `leave_slow`, a swarm too slow to be worth waiting for fails like a stalled one
+    /// (for a caller that has another source).
+    pub(crate) async fn fetch_or_leave(
+        &self,
+        ctx: &SwarmContext,
+        file: &TorrentFile,
+        stall: Duration,
+        leave_slow: bool,
+        progress: &(dyn Fn(u64) + Send + Sync),
+        cancel: &CancellationToken,
+    ) -> Result<PathBuf> {
         let v1 = ctx.meta.info_hash_v1.clone();
         // A new torrent's DHT lookup (up to 10 s) runs before the lock, so fetches of torrents
         // already open never wait behind it, and a cancel stops it.
@@ -171,7 +186,9 @@ impl Swarm {
                 handle
             }
         };
-        if let Err(e) = wait::file_complete(&handle, file, stall, progress, cancel).await {
+        let min_rate = leave_slow.then(|| wait::min_rate(self.config.download_rate));
+        let done = wait::file_complete(&handle, file, stall, min_rate, progress, cancel).await;
+        if let Err(e) = done {
             self.unwant(&v1, file.index).await;
             return Err(e);
         }

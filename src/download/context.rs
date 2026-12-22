@@ -26,6 +26,8 @@ pub struct SwarmContext {
     pub revision: Option<String>,
     /// BEP 19 bases on allowed hosts only.
     pub web_seeds: Vec<String>,
+    /// How many seeders the site counts; None when it did not say (or the cached index stood in).
+    pub seeders: Option<i64>,
 }
 
 impl SwarmContext {
@@ -251,6 +253,7 @@ async fn from_entry(
         shas,
         revision: entry.revision.clone(),
         web_seeds,
+        seeders: entry.seeders,
     })
 }
 

@@ -137,7 +137,7 @@ pub async fn download_magnet(
     });
     let files: Vec<_> = meta.files.iter().collect();
     let stall = dl.config.stall_timeout.max(Duration::from_secs(1));
-    wait::files_complete(&handle, &files, stall, &progress, &dl.cancel).await?;
+    wait::files_complete(&handle, &files, stall, None, &progress, &dl.cancel).await?;
     (dl.events)(Event::FileDone {
         path: meta.name.clone(),
         source: Source::Swarm,
