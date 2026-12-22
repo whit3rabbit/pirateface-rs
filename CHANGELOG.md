@@ -4,6 +4,8 @@ All notable changes to `pirateface-rs`. The format follows [Keep a Changelog](ht
 and the crate uses [Semantic Versioning](https://semver.org/). The version tracks the minimum client
 version the Pirate Face site accepts (`/api/cli`).
 
+## [Unreleased]
+
 ## [0.5.0] - 2026-12-22
 
 ### Changed
@@ -267,6 +269,7 @@ binaries are `pf` and `pirateface`.
 
 Development version, never published.
 
+[Unreleased]: https://github.com/whit3rabbit/pirateface-rs/compare/v0.5.0...HEAD
 [0.5.0]: https://github.com/whit3rabbit/pirateface-rs/releases/tag/v0.5.0
 [0.4.0]: https://github.com/whit3rabbit/pirateface-rs/releases/tag/v0.4.0
 [0.3.0]: https://github.com/whit3rabbit/pirateface-rs/releases/tag/v0.3.0
