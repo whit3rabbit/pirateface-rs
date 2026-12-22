@@ -5,7 +5,7 @@ build-backend = "maturin"
 [project]
 # Unofficial: not the Pirate Face project's own Python client (pirateface_cli).
 name = "pirateface-rs"
-version = "0.4.0"
+version = "0.5.0"
 description = "Unofficial Rust port of the Pirate Face client: download Hugging Face models over BitTorrent, with Hugging Face fallback"
 license = { text = "MIT" }
 requires-python = ">=3.9"
